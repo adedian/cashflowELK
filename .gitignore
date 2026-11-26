@@ -11,3 +11,4 @@ docs/test-results/
 docs/
 tests/
 config/import_profile.php
+deploy/
