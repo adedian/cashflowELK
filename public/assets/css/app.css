@@ -1264,3 +1264,14 @@ body.auth-body .watermark { position: fixed; left: 0; right: 0; bottom: 0; paddi
 /* Nomor Bukti pada daftar Transaksi = tautan ke cetak bukti BK/BM */
 .tbl.tx a.code-print { color: var(--brand); font-weight: 600; text-decoration: none; }
 .tbl.tx a.code-print:hover { text-decoration: underline; }
+
+/* ---------- Dropdown saran kolom pencarian (search-suggest.js) ---------- */
+.sg-panel { position: fixed; z-index: 9000; max-height: 280px; overflow-y: auto; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 14px 36px rgba(100, 16, 23, .18); padding: 4px; max-width: min(560px, calc(100vw - 16px)); }
+.sg-panel[hidden] { display: none; }
+.sg-opt { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; padding: 7px 10px; border-radius: 8px; cursor: pointer; font-size: 13px; line-height: 1.35; }
+.sg-opt:hover, .sg-opt.on { background: var(--brand-50); }
+.sg-name { min-width: 0; overflow-wrap: anywhere; }
+.sg-meta { flex: none; color: var(--muted); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sg-empty { padding: 10px 12px; color: var(--muted); font-size: 12.5px; }
+.sg-hit { font-weight: 800; color: var(--brand); }
+.sg-search .sg-meta { max-width: 40%; overflow: hidden; text-overflow: ellipsis; }

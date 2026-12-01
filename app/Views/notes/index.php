@@ -1,7 +1,7 @@
 <?php /** @var array $notes @var bool $isAdmin @var array $f @var array $categories */ ?>
 <section class="card">
   <form class="filters" id="noteFilter" method="get" action="<?= e(url('/notes')) ?>">
-    <div class="field grow"><label for="q">Cari judul / isi</label><input class="input" type="search" id="q" name="q" value="<?= e($f['q']) ?>" maxlength="100" placeholder="Ketik untuk mencari…"></div>
+    <div class="field grow"><label for="q">Cari judul / isi</label><input class="input" type="search" id="q" name="q" data-suggest="search" data-scope="notes" autocomplete="off" value="<?= e($f['q']) ?>" maxlength="100" placeholder="Ketik untuk mencari…"></div>
     <div class="field"><label for="category">Kategori</label>
       <select class="input" id="category" name="category"><option value="">Semua</option>
         <?php foreach ($categories as $c): ?><option value="<?= (int) $c['id'] ?>" <?= (int) $f['category'] === (int) $c['id'] ? 'selected' : '' ?>><?= e($c['name']) ?></option><?php endforeach; ?>

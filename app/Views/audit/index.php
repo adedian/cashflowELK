@@ -3,7 +3,7 @@ $link = static fn(array $o) => url('/audit') . '?' . qs_merge($base, $o);
 ?>
 <section class="card">
   <form class="filters" method="get" action="<?= e(url('/audit')) ?>">
-    <div class="field grow"><label for="q">Cari ringkasan / ID / IP</label><input class="input" type="search" id="q" name="q" value="<?= e($q) ?>" maxlength="100"></div>
+    <div class="field grow"><label for="q">Cari ringkasan / ID / IP</label><input class="input" type="search" id="q" name="q" data-suggest="search" data-scope="audit" autocomplete="off" value="<?= e($q) ?>" maxlength="100"></div>
     <div class="field"><label for="action">Aktivitas</label><select class="input" id="action" name="action"><option value="">Semua</option><?php foreach ($actions as $a): ?><option <?= $a === $action ? 'selected' : '' ?>><?= e($a) ?></option><?php endforeach; ?></select></div>
     <div class="field"><label for="user">Pengguna</label><select class="input" id="user" name="user"><option value="">Semua</option><?php foreach ($users as $u): ?><option <?= $u === $user ? 'selected' : '' ?>><?= e($u) ?></option><?php endforeach; ?></select></div>
     <div class="field"><label for="from">Dari</label><input class="input" type="date" id="from" name="from" value="<?= e($from ?? '') ?>"></div>

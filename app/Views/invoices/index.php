@@ -2,7 +2,7 @@
 <section class="card">
   <form class="filters" method="get" action="<?= e(url('/invoices')) ?>" id="invFilter">
     <input type="hidden" name="kind" value="<?= e($kind) ?>">
-    <div class="field grow"><label for="q">Cari</label><input class="input" type="search" id="q" name="q" value="<?= e($q) ?>" placeholder="<?= $kind === 'lampu' ? 'Customer, no. surat jalan, kode bukti, info…' : 'Customer, proyek, no. invoice…' ?>" maxlength="100"></div>
+    <div class="field grow"><label for="q">Cari</label><input class="input" type="search" id="q" name="q" data-suggest="search" data-scope="invoices" autocomplete="off" value="<?= e($q) ?>" placeholder="<?= $kind === 'lampu' ? 'Customer, no. surat jalan, kode bukti, info…' : 'Customer, proyek, no. invoice…' ?>" maxlength="100"></div>
     <div class="field"><label for="status">Status</label>
       <select class="input" id="status" name="status">
         <option value="">Semua</option>

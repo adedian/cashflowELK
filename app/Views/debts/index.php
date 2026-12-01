@@ -6,7 +6,7 @@ if ($loan && $f['status'] !== 'terlambat') { unset($st['terlambat']); }
 <section class="card">
   <form class="filters" method="get" action="<?= e(url('/debts')) ?>" id="debtFilter">
     <input type="hidden" name="category" value="<?= e($f['category']) ?>">
-    <div class="field grow"><label for="q">Cari</label><input class="input" type="search" id="q" name="q" value="<?= e($f['q']) ?>" placeholder="<?= $loan ? 'Direksi, keterangan, nomor, rekening penerima…' : 'Supplier, keterangan, nomor, rekening sumber…' ?>" maxlength="100"></div>
+    <div class="field grow"><label for="q">Cari</label><input class="input" type="search" id="q" name="q" data-suggest="search" data-scope="debts" autocomplete="off" value="<?= e($f['q']) ?>" placeholder="<?= $loan ? 'Direksi, keterangan, nomor, rekening penerima…' : 'Supplier, keterangan, nomor, rekening sumber…' ?>" maxlength="100"></div>
     <div class="field"><label for="status">Status</label>
       <select class="input" id="status" name="status">
         <?php foreach ($st as $k => $lbl): ?><option value="<?= e($k) ?>" <?= $f['status'] === $k ? 'selected' : '' ?>><?= e($lbl) ?></option><?php endforeach; ?>

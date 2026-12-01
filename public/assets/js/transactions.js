@@ -96,6 +96,18 @@
     ['account', 'dir', 'party', 'category', 'project'].forEach(function (n) {
       var el = ff.elements[n]; if (el) el.addEventListener('change', function () { ff.submit(); });
     });
+    /* "Tutup bulan": cookie cf_tutup_bulan=1 -> server memaksa periode 1 bulan berjalan s.d. hari ini (bertahan walau aplikasi ditutup,
+       sampai centang dihilangkan). Saat dilepas, isian Dari/Sampai dikosongkan agar tidak menyisakan periode bulan itu. */
+    var tb = document.getElementById('tutupBulan');
+    if (tb) {
+      tb.addEventListener('change', function () {
+        var path = '/';
+        try { path = new URL(H.url('/'), window.location.href).pathname; } catch (x) { /* pakai akar */ }
+        document.cookie = 'cf_tutup_bulan=' + (tb.checked ? '1' : '') + '; path=' + path + '; max-age=' + (tb.checked ? 60 * 60 * 24 * 400 : 0) + '; SameSite=Lax';
+        if (!tb.checked) { ['from', 'to'].forEach(function (n) { if (ff.elements[n]) { ff.elements[n].value = ''; ff.elements[n].readOnly = false; } }); }
+        ff.submit();
+      });
+    }
   }
 
   /* --- formulir: uraian banyak baris (uraian + jumlah), total otomatis. Server memvalidasi ulang. --- */
@@ -220,4 +232,47 @@
       });
     });
   }
+  /* --- Pihak ↔ Bank/rekening pihak saling terhubung: memilih Pihak mengisi rekening miliknya (rekening pertama bila beberapa);
+         memilih rekening mengisi Pihak pemiliknya. Pemilik rekening dibaca dari data-party pada opsi (master Rekening Lawan). --- */
+  (function () {
+    var party = document.getElementById('counterparty'), bank = document.getElementById('counterparty_detail');
+    if (!party || !bank) return;
+    var syncing = false;
+    var low = function (s) { return String(s || '').trim().toLowerCase(); };
+    var ownerOf = function (label) {
+      var o = Array.prototype.filter.call(bank.options, function (x) { return x.value === label; })[0];
+      return o ? (o.dataset.party || '') : '';
+    };
+    var accountsOf = function (name) {
+      return Array.prototype.filter.call(bank.options, function (x) { return x.value !== '' && low(x.dataset.party) === low(name); });
+    };
+    var change = function (sel, val) {   // setel nilai (tambah opsinya bila belum ada) lalu beri tahu combo.js lewat event change
+      syncing = true;
+      try {
+        if (val !== '' && !Array.prototype.some.call(sel.options, function (o) { return o.value === val; })) sel.appendChild(new Option(val, val));
+        sel.value = val; delete sel.dataset.auto;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      } finally { syncing = false; }
+    };
+    party.addEventListener('change', function () {
+      if (syncing) return;
+      var p = party.value, accs = p ? accountsOf(p) : [], cur = bank.value, curOwner = ownerOf(cur);
+      if (accs.length) {
+        if (!accs.some(function (o) { return o.value === cur; })) change(bank, accs[0].value);
+      } else if (cur !== '' && curOwner !== '' && low(curOwner) !== low(p)) {
+        change(bank, '');   // rekening milik pihak lain tidak boleh tersisa di pihak yang baru
+      }
+    });
+    bank.addEventListener('change', function () {
+      if (syncing) return;
+      var owner = ownerOf(bank.value);
+      if (owner !== '' && low(owner) !== low(party.value)) {
+        var prev = party.value;
+        var canon = Array.prototype.filter.call(party.options, function (o) { return low(o.value) === low(owner); })[0];
+        change(party, canon ? canon.value : owner);
+        // Pihak yang sudah diisi diganti oleh pemilik rekening -> beri tahu (rekening salah pemilik sering baru ketahuan di sini)
+        if (prev !== '' && H && H.toast) H.toast('Pihak berubah dari “' + prev + '” menjadi “' + (canon ? canon.value : owner) + '” karena rekening ini terdaftar atas pemilik itu. Salah? Perbaiki Pihak rekening di Master Data → Rekening Lawan.', 'warn', 7000);
+      }
+    });
+  })();
 })();

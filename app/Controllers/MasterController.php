@@ -40,7 +40,12 @@ final class MasterController extends Controller
                 if ((int) $r['id'] === $editId) { $data['edit'] = $r; }
             }
         } elseif ($tab === 'counterparties') {
-            $data['rows'] = Db::all('SELECT c.*, (SELECT COUNT(*) FROM transactions t WHERE t.counterparty_detail = c.label AND t.voided_at IS NULL) AS n FROM counterparty_accounts c ORDER BY c.label');   // abjad A–Z
+            $data['parties'] = Db::all('SELECT name FROM parties WHERE is_active = 1 ORDER BY name');
+            // unlinked: transaksi bernama pihak ini yang kolom rekeningnya masih kosong (hanya dihitung bila pihak itu punya tepat SATU rekening, jadi tak ambigu)
+            $data['rows'] = Db::all("SELECT c.*, p.name AS party_name, (SELECT COUNT(*) FROM transactions t WHERE t.counterparty_detail = c.label AND t.voided_at IS NULL) AS n,
+                (SELECT COUNT(*) FROM transactions t WHERE p.id IS NOT NULL AND t.counterparty = p.name AND t.voided_at IS NULL AND (t.counterparty_detail IS NULL OR t.counterparty_detail = '')
+                    AND (SELECT COUNT(*) FROM counterparty_accounts c2 WHERE c2.party_id = c.party_id) = 1) AS unlinked
+                FROM counterparty_accounts c LEFT JOIN parties p ON p.id = c.party_id ORDER BY COALESCE(p.name, c.label), c.label");   // abjad A–Z menurut kolom Pihak (tanpa pihak: menurut label)
         } elseif ($tab === 'suppliers') {
             $data['rows'] = Db::all('SELECT s.*, (SELECT COUNT(*) FROM debts d WHERE d.supplier_id = s.id AND d.voided_at IS NULL) AS n FROM suppliers s ORDER BY s.name');
         } elseif ($tab === 'parties') {
@@ -296,6 +301,79 @@ final class MasterController extends Controller
         return $this->ok(['name' => $name, 'created' => true]);
     }
 
+    /**
+     * Tambah cepat Bank / rekening pihak dari formulir Transaksi (JSON). Isian: bank, account_no (6–30 digit), party (opsional, nama pihak di master).
+     * Label = "<Bank> <No>"; pemilik disimpan di party_id. Tidak membuat data ganda: label yang sama, atau bank + nomor yang sama (juga pada rekening lama
+     * yang hanya berupa teks label), mengembalikan rekening yang sudah ada.
+     */
+    public function createCounterpartyApi(): Response
+    {
+        $bank = preg_replace('/\s+/', ' ', $this->name('bank', 80));
+        $digits = preg_replace('/[\s.\-]/', '', trim($this->req->str('account_no')));
+        if ($bank === '' && $digits === '') {
+            // satu isian bebas dari dropdown "+ Tambah": "<Bank> <No. rekening>", mis. "BCA 1234567890"
+            $free = preg_replace('/\s+/', ' ', $this->name('name', 255));
+            if (preg_match('/^(.*\S)\s+([\d.\- ]{6,40})$/u', $free, $m)) {
+                $bank = mb_substr(trim($m[1]), 0, 80);
+                $digits = preg_replace('/[\s.\-]/', '', $m[2]);
+            } else {
+                return $this->fail('Tulis Bank lalu No. rekening, mis. BCA 1234567890.');
+            }
+        }
+        $partyIn = PartyService::clean($this->req->str('party'));
+        if ($bank === '') {
+            return $this->fail('Nama bank wajib diisi.');
+        }
+        if (!preg_match('/^\d{6,30}$/', (string) $digits)) {
+            return $this->fail('Nomor rekening harus berupa 6–30 digit angka.');
+        }
+        $partyName = null;
+        $partyId = null;
+        if ($partyIn !== '') {
+            $partyName = PartyService::canonical($partyIn);
+            if ($partyName !== null) {
+                $partyId = (int) Db::val('SELECT id FROM parties WHERE name = ?', [$partyName]);
+            }
+        }
+        $label = mb_substr($bank . ' ' . $digits, 0, 255);   // pemilik tersimpan di party_id (kolom Pihak), tidak lagi ditulis "a.n. …" di label
+        $esc = static fn(string $s): string => addcslashes($s, '%_\\');
+        // 1) rekening yang sama (bank + nomor) — juga mengenali label lama bebas-teks yang memuat bank & nomor tsb
+        $same = Db::all(
+            "SELECT id, label, is_active, party_id FROM counterparty_accounts
+             WHERE label = ? OR (account_no = ? AND bank_name = ?)
+                OR (REPLACE(REPLACE(REPLACE(label, ' ', ''), '-', ''), '.', '') LIKE ? AND label LIKE ?)
+             ORDER BY is_active DESC, id",
+            [$label, $digits, $bank, '%' . $esc($digits) . '%', '%' . $esc($bank) . '%']
+        );
+        foreach ($same as $r) {
+            if (!(int) $r['is_active']) {
+                return $this->fail('Rekening “' . $r['label'] . '” sudah ada tetapi nonaktif. Aktifkan di Master Data → Rekening Lawan.');
+            }
+        }
+        if ($same) {
+            $r = $same[0];
+            if ($partyIn !== '' && $r['party_id'] !== null && (int) $r['party_id'] !== (int) $partyId) {
+                return $this->fail('Rekening ini sudah terdaftar atas pihak lain (“' . $r['label'] . '”).');
+            }
+            return $this->ok(['id' => (int) $r['id'], 'label' => $r['label'], 'name' => $r['label'], 'created' => false, 'party' => $r['party_id'] !== null ? (string) Db::val('SELECT name FROM parties WHERE id = ?', [(int) $r['party_id']]) : null]);
+        }
+        $id = 0;
+        $newParty = false;
+        Db::tx(function () use ($bank, $digits, $label, $partyIn, &$partyName, &$partyId, &$newParty, &$id) {
+            if ($partyIn !== '' && $partyId === null) {
+                // pihak belum ada di master: dibuat sekaligus (validasi & pencegahan duplikat sama seperti Master Data → Customer)
+                $partyId = (int) PartyService::ensure($partyIn);
+                $partyName = $partyIn;
+                $newParty = true;
+                Audit::log('party_create', 'party', (string) $partyId, "Tambah customer $partyIn (dari tambah cepat rekening pihak)", null, ['name' => $partyIn]);
+            }
+            $id = (int) Db::insert('counterparty_accounts', ['label' => $label, 'party_id' => $partyId, 'bank_name' => $bank, 'account_no' => $digits]);
+            Audit::log('cpa_create', 'counterparty_account', (string) $id, "Tambah rekening lawan $label (dari formulir Transaksi)", null, ['label' => $label, 'party_id' => $partyId]);
+            Version::bump('master');
+        });
+        return $this->ok(['id' => $id, 'label' => $label, 'name' => $label, 'created' => true, 'party' => $partyName, 'party_created' => $newParty]);
+    }
+
     /* ---------- supplier (dropdown Nama supplier di formulir Hutang) ---------- */
     public function saveSupplier(string $id = ''): Response
     {
@@ -332,9 +410,24 @@ final class MasterController extends Controller
     }
 
     /* ---------- rekening lawan (pihak penerima/pembayar) ---------- */
+    /**
+     * Satu rekening lawan = Pihak (supplier/customer, master Customer) + Bank + No. rekening + Nama pemilik rekening.
+     * Form tambah mengirim party/bank/account_no/account_holder (label = "Bank No"); form ubah per baris mengirim party/label/account_holder.
+     * Pihak yang diketik: sudah ada di master -> rekening ditautkan ke pihak itu; belum ada -> nama pihak yang sekarang diganti (bila tidak dipakai
+     * rekening lain) atau pihak baru dibuat. Transaksi yang memakai rekening ini ikut diperbarui agar Pihak & rekening tetap serasi.
+     */
     public function saveCounterparty(string $id = ''): Response
     {
         $label = preg_replace('/\s+/', ' ', $this->name('label', 255));
+        $bank = preg_replace('/\s+/', ' ', $this->name('bank', 80));
+        $digits = preg_replace('/[\s.\-]/', '', trim($this->req->str('account_no')));
+        if ($label === '' && $bank !== '') {
+            if ($digits !== '' && !preg_match('/^\d{6,30}$/', (string) $digits)) {
+                $this->flash('error', 'Nomor rekening harus berupa 6–30 digit angka.');
+                return $this->back('counterparties');
+            }
+            $label = mb_substr($bank . ($digits !== '' ? ' ' . $digits : ''), 0, 255);
+        }
         if ($label === '') {
             $this->flash('error', 'Bank / rekening wajib diisi.');
             return $this->back('counterparties');
@@ -343,27 +436,255 @@ final class MasterController extends Controller
             $this->flash('error', 'Rekening lawan tersebut sudah ada.');
             return $this->back('counterparties');
         }
+        // bagian terstruktur dibaca dari label ("<Bank> <No>"); label bebas ("Autodebit") tidak punya bank/no terstruktur
+        $bankName = null; $accountNo = null;
+        if (preg_match('/^(.*\S)\s+(\d{6,30})$/u', $label, $m)) {
+            $bankName = mb_substr($m[1], 0, 80);
+            $accountNo = $m[2];
+        }
+        $holder = PartyService::clean($this->req->str('account_holder'));
+        if (mb_strlen($holder) > 160) {
+            $this->flash('error', 'Nama pemilik rekening maksimal 160 karakter.');
+            return $this->back('counterparties');
+        }
+        $partyIn = PartyService::clean($this->req->str('party'));
         $renamed = 0;
-        Db::tx(function () use ($id, $label, &$renamed) {
-            if ($id === '') {
-                $new = Db::insert('counterparty_accounts', ['label' => $label]);
-                Audit::log('cpa_create', 'counterparty_account', (string) $new, "Tambah rekening lawan $label", null, ['label' => $label]);
-            } else {
+        $partyNote = '';
+        Db::tx(function () use ($id, $label, $holder, $partyIn, $bankName, $accountNo, &$renamed, &$partyNote) {
+            $old = null;
+            $oldPartyName = null;
+            if ($id !== '') {
                 $old = Db::one('SELECT * FROM counterparty_accounts WHERE id = ?', [(int) $id]);
                 if (!$old) { throw new \App\Core\HttpException('Rekening lawan tidak ditemukan.', 404); }
+                if ($old['party_id'] !== null) {
+                    $oldPartyName = Db::val('SELECT name FROM parties WHERE id = ?', [(int) $old['party_id']]);
+                    $oldPartyName = $oldPartyName === null ? null : (string) $oldPartyName;
+                }
+            }
+            // --- Pihak ---
+            $partyId = $old['party_id'] ?? null;
+            $partyChanged = false;
+            if ($partyIn === '') {
+                $partyId = null;
+            } else {
+                $canon = PartyService::canonical($partyIn);
+                if ($canon !== null) {
+                    $cid = (int) Db::val('SELECT id FROM parties WHERE name = ?', [$canon]);
+                    if ($old && $old['party_id'] !== null && $cid === (int) $old['party_id']) {
+                        // pihak yang sama; bila hanya huruf besar/kecil yang diubah, nama master ikut dibetulkan
+                        if ($oldPartyName !== null && $oldPartyName !== $partyIn) {
+                            Db::update('parties', $cid, ['name' => $partyIn]);
+                            $renamed += Db::q('UPDATE transactions SET counterparty = ? WHERE counterparty = ?', [$partyIn, $oldPartyName])->rowCount();
+                            Audit::log('party_update', 'party', (string) $cid, "Ubah customer $partyIn (dari Master Rekening Lawan)", ['name' => $oldPartyName], ['name' => $partyIn]);
+                            $partyNote = " Nama pihak diubah menjadi “$partyIn”.";
+                        }
+                    } else {
+                        $partyId = $cid;
+                        $partyChanged = true;
+                    }
+                } else {
+                    $shared = $old && $old['party_id'] !== null
+                        ? (int) Db::val('SELECT COUNT(*) FROM counterparty_accounts WHERE party_id = ? AND id <> ?', [(int) $old['party_id'], (int) $id])
+                        : 1;
+                    if ($old && $old['party_id'] !== null && $shared === 0 && $oldPartyName !== null) {
+                        // pihak ini hanya dipakai rekening ini -> ganti namanya (transaksi ikut, seperti Master Data → Customer)
+                        Db::update('parties', (int) $old['party_id'], ['name' => $partyIn]);
+                        $renamed += Db::q('UPDATE transactions SET counterparty = ? WHERE counterparty = ?', [$partyIn, $oldPartyName])->rowCount();
+                        Audit::log('party_update', 'party', (string) $old['party_id'], "Ubah customer $partyIn (dari Master Rekening Lawan)", ['name' => $oldPartyName], ['name' => $partyIn]);
+                        $partyNote = " Nama pihak diubah menjadi “$partyIn”.";
+                    } else {
+                        $partyId = (int) PartyService::ensure($partyIn);
+                        Audit::log('party_create', 'party', (string) $partyId, "Tambah customer $partyIn (dari Master Rekening Lawan)", null, ['name' => $partyIn]);
+                        $partyChanged = true;
+                        $partyNote = " Pihak baru “$partyIn” dibuat.";
+                    }
+                }
+            }
+            $data = ['label' => $label, 'party_id' => $partyId, 'bank_name' => $bankName, 'account_no' => $accountNo, 'account_holder' => $holder !== '' ? $holder : null];
+            if ($old === null) {
+                $new = Db::insert('counterparty_accounts', $data);
+                Audit::log('cpa_create', 'counterparty_account', (string) $new, "Tambah rekening lawan $label", null, ['label' => $label, 'party_id' => $partyId, 'account_holder' => $data['account_holder']]);
+            } else {
                 $active = $this->req->bool('is_active') ? 1 : 0;
-                Db::update('counterparty_accounts', (int) $id, ['label' => $label, 'is_active' => $active]);
+                Db::update('counterparty_accounts', (int) $id, $data + ['is_active' => $active]);
                 if ($old['label'] !== $label) {
                     // transaksi menyimpan salinan teks; ikut diperbarui agar tetap konsisten dengan master
-                    $renamed = Db::q('UPDATE transactions SET counterparty_detail = ? WHERE counterparty_detail = ?', [$label, $old['label']])->rowCount();
+                    $renamed += Db::q('UPDATE transactions SET counterparty_detail = ? WHERE counterparty_detail = ?', [$label, $old['label']])->rowCount();
                 }
-                Audit::log('cpa_update', 'counterparty_account', $id, "Ubah rekening lawan $label" . ($renamed ? " ($renamed transaksi diperbarui)" : ''), ['label' => $old['label'], 'is_active' => $old['is_active']], ['label' => $label, 'is_active' => $active]);
+                if ($partyChanged && $partyId !== null && $oldPartyName !== null) {
+                    // rekening dialihkan ke pihak lain: transaksi yang memakai rekening ini dan masih bernama pihak lama ikut dialihkan
+                    $newName = (string) Db::val('SELECT name FROM parties WHERE id = ?', [(int) $partyId]);
+                    if ($newName !== '' && $newName !== $oldPartyName) {
+                        $renamed += Db::q('UPDATE transactions SET counterparty = ? WHERE counterparty_detail = ? AND counterparty = ?', [$newName, $label, $oldPartyName])->rowCount();
+                    }
+                }
+                Audit::log('cpa_update', 'counterparty_account', $id, "Ubah rekening lawan $label" . ($renamed ? " ($renamed transaksi diperbarui)" : ''),
+                    ['label' => $old['label'], 'party_id' => $old['party_id'], 'account_holder' => $old['account_holder'], 'is_active' => $old['is_active']],
+                    ['label' => $label, 'party_id' => $partyId, 'account_holder' => $data['account_holder'], 'is_active' => $active]);
             }
             Version::bump('master');
             if ($renamed) { Version::bump('transactions'); }
         });
-        $this->flash('success', 'Rekening lawan tersimpan.' . ($renamed ? " $renamed transaksi diperbarui." : ''));
+        $hint = '';
+        $saved = Db::one('SELECT id, party_id FROM counterparty_accounts WHERE label = ?', [$label]);
+        if ($saved && $saved['party_id'] !== null) {
+            $pending = $this->unlinkedFor((int) $saved['id']);
+            if ($pending > 0) { $hint = " Ada $pending transaksi pihak ini yang belum punya rekening — klik “Tautkan” di baris rekening ini untuk menghubungkannya."; }
+        }
+        $this->flash('success', 'Rekening lawan tersimpan.' . $partyNote . ($renamed ? " $renamed transaksi diperbarui." : '') . $hint);
         return $this->back('counterparties');
+    }
+
+    /** Jumlah transaksi (tidak dibatalkan) bernama pihak rekening ini yang kolom rekeningnya kosong; 0 bila pihak punya lebih dari satu rekening (ambigu). */
+    private function unlinkedFor(int $id): int
+    {
+        $c = Db::one('SELECT c.id, c.label, c.party_id, p.name AS party_name FROM counterparty_accounts c JOIN parties p ON p.id = c.party_id WHERE c.id = ?', [$id]);
+        if (!$c || (int) Db::val('SELECT COUNT(*) FROM counterparty_accounts WHERE party_id = ?', [(int) $c['party_id']]) !== 1) {
+            return 0;
+        }
+        return (int) Db::val("SELECT COUNT(*) FROM transactions WHERE counterparty = ? AND voided_at IS NULL AND (counterparty_detail IS NULL OR counterparty_detail = '')", [$c['party_name']]);
+    }
+
+    /** Hubungkan transaksi pihak ini yang belum punya rekening ke rekening ini (hanya bila pihak itu punya tepat satu rekening). */
+    public function attachCounterparty(string $id): Response
+    {
+        $c = Db::one('SELECT c.id, c.label, c.party_id, p.name AS party_name FROM counterparty_accounts c LEFT JOIN parties p ON p.id = c.party_id WHERE c.id = ?', [(int) $id]);
+        if (!$c) { throw new \App\Core\HttpException('Rekening lawan tidak ditemukan.', 404); }
+        if ($c['party_id'] === null) {
+            $this->flash('error', 'Isi dulu kolom Pihak rekening ini, lalu klik Simpan.');
+            return $this->back('counterparties');
+        }
+        if ((int) Db::val('SELECT COUNT(*) FROM counterparty_accounts WHERE party_id = ?', [(int) $c['party_id']]) !== 1) {
+            $this->flash('error', 'Pihak ini punya lebih dari satu rekening, jadi transaksinya tidak bisa ditautkan otomatis. Pilih rekening di formulir Transaksi.');
+            return $this->back('counterparties');
+        }
+        $n = 0;
+        Db::tx(function () use ($c, &$n) {
+            $n = Db::q("UPDATE transactions SET counterparty_detail = ? WHERE counterparty = ? AND voided_at IS NULL AND (counterparty_detail IS NULL OR counterparty_detail = '')", [$c['label'], $c['party_name']])->rowCount();
+            if ($n) {
+                Audit::log('cpa_attach', 'counterparty_account', (string) $c['id'], "Tautkan $n transaksi pihak {$c['party_name']} ke rekening lawan {$c['label']}", null, ['label' => $c['label'], 'party' => $c['party_name'], 'transactions' => $n]);
+                Version::bump('transactions');
+            }
+        });
+        $this->flash('success', $n ? "$n transaksi pihak “{$c['party_name']}” kini terhubung ke rekening {$c['label']}." : 'Tidak ada transaksi yang perlu ditautkan.');
+        return $this->back('counterparties');
+    }
+
+    /* ---------- hapus master (aturan sama dengan rekening: hanya bila belum dipakai data lain; selain itu cukup dinonaktifkan) ---------- */
+
+    /** Gabungkan hitungan pemakaian ['label' => jumlah] menjadi teks "3 transaksi, 2 hutang"; '' bila tidak dipakai sama sekali. */
+    private static function usageText(array $counts): string
+    {
+        $parts = [];
+        foreach ($counts as $label => $n) {
+            if ($n > 0) {
+                $parts[] = number_format($n, 0, ',', '.') . ' ' . $label;
+            }
+        }
+        return implode(', ', $parts);
+    }
+
+    public function deleteCategory(string $id): Response
+    {
+        $old = Db::one('SELECT * FROM categories WHERE id = ?', [(int) $id]);
+        if (!$old) { throw new \App\Core\HttpException('Kategori tidak ditemukan.', 404); }
+        $use = self::usageText([
+            'transaksi' => (int) Db::val('SELECT COUNT(*) FROM transactions WHERE category_id = ?', [(int) $id]),
+            'rincian transaksi' => (int) Db::val('SELECT COUNT(*) FROM transaction_items WHERE category_id = ?', [(int) $id]),
+            'pemetaan Excel' => (int) Db::val('SELECT COUNT(*) FROM category_map WHERE category_id = ?', [(int) $id]),
+        ]);
+        if ($use !== '') {
+            $this->flash('error', 'Kategori ' . $old['name'] . ' masih dipakai (' . $use . ') sehingga tidak dapat dihapus. Nonaktifkan lewat Edit (hilangkan centang Aktif) bila tidak dipakai lagi.');
+            return $this->back('categories');
+        }
+        Db::tx(function () use ($id, $old) {
+            Db::q('DELETE FROM categories WHERE id = ?', [(int) $id]);
+            Audit::log('category_delete', 'category', $id, 'Hapus kategori ' . $old['name'], ['name' => $old['name'], 'kind' => $old['kind']], null);
+            Version::bump('master');
+        });
+        $this->flash('success', 'Kategori ' . $old['name'] . ' dihapus.');
+        return $this->back('categories');
+    }
+
+    public function deleteProject(string $id): Response
+    {
+        $old = Db::one('SELECT * FROM projects WHERE id = ?', [(int) $id]);
+        if (!$old) { throw new \App\Core\HttpException('Proyek tidak ditemukan.', 404); }
+        $use = self::usageText([
+            'transaksi' => (int) Db::val('SELECT COUNT(*) FROM transactions WHERE project_id = ?', [(int) $id]),
+            'rincian transaksi' => (int) Db::val('SELECT COUNT(*) FROM transaction_items WHERE project_id = ?', [(int) $id]),
+            'pemetaan Excel' => (int) Db::val('SELECT COUNT(*) FROM category_map WHERE project_id = ?', [(int) $id]),
+        ]);
+        if ($use !== '') {
+            $this->flash('error', 'Proyek ' . $old['name'] . ' masih dipakai (' . $use . ') sehingga tidak dapat dihapus. Nonaktifkan lewat Edit (hilangkan centang Aktif) bila tidak dipakai lagi.');
+            return $this->back('projects');
+        }
+        Db::tx(function () use ($id, $old) {
+            Db::q('DELETE FROM projects WHERE id = ?', [(int) $id]);
+            Audit::log('project_delete', 'project', $id, 'Hapus proyek ' . $old['name'], ['name' => $old['name']], null);
+            Version::bump('master');
+        });
+        $this->flash('success', 'Proyek ' . $old['name'] . ' dihapus.');
+        return $this->back('projects');
+    }
+
+    public function deleteCounterparty(string $id): Response
+    {
+        $old = Db::one('SELECT * FROM counterparty_accounts WHERE id = ?', [(int) $id]);
+        if (!$old) { throw new \App\Core\HttpException('Rekening lawan tidak ditemukan.', 404); }
+        $use = self::usageText(['transaksi' => (int) Db::val('SELECT COUNT(*) FROM transactions WHERE counterparty_detail = ?', [$old['label']])]);
+        if ($use !== '') {
+            $this->flash('error', 'Rekening lawan ini masih dipakai (' . $use . ') sehingga tidak dapat dihapus. Nonaktifkan lewat Edit (hilangkan centang Aktif) bila tidak dipakai lagi.');
+            return $this->back('counterparties');
+        }
+        Db::tx(function () use ($id, $old) {
+            Db::q('DELETE FROM counterparty_accounts WHERE id = ?', [(int) $id]);
+            Audit::log('cpa_delete', 'counterparty_account', $id, 'Hapus rekening lawan ' . $old['label'], ['label' => $old['label']], null);
+            Version::bump('master');
+        });
+        $this->flash('success', 'Rekening lawan dihapus.');
+        return $this->back('counterparties');
+    }
+
+    public function deleteSupplier(string $id): Response
+    {
+        $old = Db::one('SELECT * FROM suppliers WHERE id = ?', [(int) $id]);
+        if (!$old) { throw new \App\Core\HttpException('Supplier tidak ditemukan.', 404); }
+        $use = self::usageText([
+            'hutang' => (int) Db::val('SELECT COUNT(*) FROM debts WHERE supplier_id = ? OR supplier = ?', [(int) $id, $old['name']]),
+        ]);
+        if ($use !== '') {
+            $this->flash('error', 'Supplier ' . $old['name'] . ' masih dipakai (' . $use . ') sehingga tidak dapat dihapus. Nonaktifkan lewat Edit (hilangkan centang Aktif) bila tidak dipakai lagi.');
+            return $this->back('suppliers');
+        }
+        Db::tx(function () use ($id, $old) {
+            Db::q('DELETE FROM suppliers WHERE id = ?', [(int) $id]);
+            Audit::log('supplier_delete', 'supplier', $id, 'Hapus supplier ' . $old['name'], ['name' => $old['name']], null);
+            Version::bump('master');
+        });
+        $this->flash('success', 'Supplier ' . $old['name'] . ' dihapus.');
+        return $this->back('suppliers');
+    }
+
+    public function deleteParty(string $id): Response
+    {
+        $old = Db::one('SELECT * FROM parties WHERE id = ?', [(int) $id]);
+        if (!$old) { throw new \App\Core\HttpException('Customer tidak ditemukan.', 404); }
+        $use = self::usageText([
+            'transaksi' => (int) Db::val('SELECT COUNT(*) FROM transactions WHERE counterparty = ?', [$old['name']]),
+            'piutang' => (int) Db::val('SELECT COUNT(*) FROM invoices WHERE customer = ?', [$old['name']]),
+        ]);
+        if ($use !== '') {
+            $this->flash('error', 'Customer ' . $old['name'] . ' masih dipakai (' . $use . ') sehingga tidak dapat dihapus. Nonaktifkan lewat Edit (hilangkan centang Aktif) bila tidak dipakai lagi.');
+            return $this->back('parties');
+        }
+        Db::tx(function () use ($id, $old) {
+            Db::q('DELETE FROM parties WHERE id = ?', [(int) $id]);
+            Audit::log('party_delete', 'party', $id, 'Hapus customer ' . $old['name'], ['name' => $old['name']], null);
+            Version::bump('master');
+        });
+        $this->flash('success', 'Customer ' . $old['name'] . ' dihapus.');
+        return $this->back('parties');
     }
 
     /* ---------- saldo awal rekening ---------- */

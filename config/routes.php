@@ -21,6 +21,7 @@ return [
     ['GET', '/', 'DashboardController@index', 'any'],
     ['GET', '/api/dashboard', 'DashboardController@data', 'any'],
     ['GET', '/api/changes', 'DashboardController@changes', 'any'],
+    ['GET', '/api/suggest', 'SuggestController@search', 'any'],   // saran dropdown kolom pencarian
 
     // --- transaksi ---
     ['GET',  '/transactions',              'TransactionController@index',   'any'],
@@ -98,18 +99,25 @@ return [
     ['GET',  '/master',                  'MasterController@index',        'admin'],
     ['POST', '/master/categories',       'MasterController@saveCategory', 'admin'],
     ['POST', '/master/categories/{id}',  'MasterController@saveCategory', 'admin'],
+    ['POST', '/master/categories/{id}/delete', 'MasterController@deleteCategory', 'admin'],
     ['POST', '/master/projects',         'MasterController@saveProject',  'admin'],
     ['POST', '/master/projects/{id}',    'MasterController@saveProject',  'admin'],
+    ['POST', '/master/projects/{id}/delete', 'MasterController@deleteProject', 'admin'],
     ['POST', '/master/accounts',         'MasterController@saveAccount',  'admin'],
     ['POST', '/master/accounts/{id}',    'MasterController@saveAccount',  'admin'],
     ['POST', '/master/accounts/{id}/delete', 'MasterController@deleteAccount', 'admin'],
     ['POST', '/master/counterparties',   'MasterController@saveCounterparty', 'admin'],
     ['POST', '/master/counterparties/{id}', 'MasterController@saveCounterparty', 'admin'],
+    ['POST', '/master/counterparties/{id}/attach', 'MasterController@attachCounterparty', 'admin'],
+    ['POST', '/master/counterparties/{id}/delete', 'MasterController@deleteCounterparty', 'admin'],
     ['POST', '/master/parties',          'MasterController@saveParty',    'admin'],
     ['POST', '/master/parties/{id}',     'MasterController@saveParty',    'admin'],
+    ['POST', '/master/parties/{id}/delete', 'MasterController@deleteParty', 'admin'],
     ['POST', '/api/parties',             'MasterController@createPartyApi', 'admin'],
+    ['POST', '/api/counterparties',      'MasterController@createCounterpartyApi', 'admin'],   // tambah cepat Bank / rekening pihak dari formulir Transaksi
     ['POST', '/master/suppliers',        'MasterController@saveSupplier', 'admin'],
     ['POST', '/master/suppliers/{id}',   'MasterController@saveSupplier', 'admin'],
+    ['POST', '/master/suppliers/{id}/delete', 'MasterController@deleteSupplier', 'admin'],
     ['POST', '/master/opening/{id}',    'MasterController@saveOpening',  'admin'],
     ['POST', '/master/mapping/{id}',     'MasterController@saveMapping',  'admin'],
 

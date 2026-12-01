@@ -92,7 +92,7 @@ $initial = mb_strtoupper(mb_substr($user['full_name'] ?? '?', 0, 1));
       <button class="icon-btn" id="menuBtn" type="button" aria-label="Menu"><?= $icon('menu') ?></button>
       <form class="search" action="<?= e(url('/transactions')) ?>" method="get" role="search">
         <?= $icon('search') ?>
-        <input type="search" name="q" placeholder="Cari transaksi (uraian, kode, pihak)…" aria-label="Cari transaksi" maxlength="100">
+        <input type="search" name="q" data-suggest="search" data-scope="transactions" autocomplete="off" placeholder="Cari transaksi (uraian, kode, pihak)…" aria-label="Cari transaksi" maxlength="100">
       </form>
       <div class="top-spacer"></div>
       <span class="live-dot off" id="liveDot" title="Sinkronisasi data otomatis">Realtime</span>
@@ -146,6 +146,7 @@ $initial = mb_strtoupper(mb_substr($user['full_name'] ?? '?', 0, 1));
 <script src="<?= e(asset('js/export.js')) ?>"></script>
 <script src="<?= e(asset('js/realtime.js')) ?>"></script>
 <script src="<?= e(asset('js/reminders.js')) ?>"></script>
+<script src="<?= e(asset('js/search-suggest.js')) ?>"></script>
 <?php foreach ((array) Page::get('scripts') as $s): ?>
 <script src="<?= e(asset('js/' . $s)) ?>"></script>
 <?php endforeach; ?>

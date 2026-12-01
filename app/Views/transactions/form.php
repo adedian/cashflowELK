@@ -123,13 +123,14 @@ $renderLine = static function (array $r, bool $first, string $auto) use ($catHtm
       </div>
       <div class="field">
         <label for="counterparty_detail">Bank / rekening pihak <span class="help">(hanya terlihat Super Admin)</span></label>
-        <select class="input" id="counterparty_detail" name="counterparty_detail">
+        <select class="input" id="counterparty_detail" name="counterparty_detail" data-combo data-combo-create="/api/counterparties" data-combo-create-party="counterparty" data-combo-placeholder="Ketik untuk mencari rekening…">
           <option value="">— pilih rekening lawan —</option>
           <?php $curCp = trim((string) $v('counterparty_detail')); $cpLabels = array_column($counterpartyAccounts, 'label'); ?>
           <?php if ($curCp !== '' && !in_array($curCp, $cpLabels, true)): ?><option value="<?= e($curCp) ?>" selected><?= e($curCp) ?> (belum di master)</option><?php endif; ?>
-          <?php foreach ($cpLabels as $lbl): ?><option value="<?= e($lbl) ?>" <?= $lbl === $curCp ? 'selected' : '' ?>><?= e($lbl) ?></option><?php endforeach; ?>
+          <?php /* data-party = pemilik rekening; transactions.js menautkan Pihak ↔ Bank/rekening lewat atribut ini */ ?>
+          <?php foreach ($counterpartyAccounts as $ca): ?><option value="<?= e($ca['label']) ?>" data-party="<?= e((string) ($ca['party_name'] ?? '')) ?>" <?= $ca['label'] === $curCp ? 'selected' : '' ?>><?= e($ca['label']) ?></option><?php endforeach; ?>
         </select><?= $fe('counterparty_detail') ?>
-        <span class="help">Daftar dikelola di <a href="<?= e(url('/master?tab=counterparties')) ?>">Master Data → Rekening Lawan</a>.</span>
+        <span class="help">Terisi otomatis dari Pihak yang dipilih (dan sebaliknya). Tidak ada di daftar? Ketik <b>Bank + No. rekening</b> (mis. BCA 1234567890) lalu pilih “Tambah”; rekening baru ikut ke pihak yang dipilih. Daftar dikelola di <a href="<?= e(url('/master?tab=counterparties')) ?>">Master Data → Rekening Lawan</a>.</span>
       </div>
       <div class="field full">
         <label for="note">Catatan tambahan</label>

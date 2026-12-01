@@ -10,8 +10,14 @@ $kindOpts = static function (string $sel) use ($kinds): string {
 // Formulir per-baris tabel memakai atribut form="..." (HTML valid; <form> tidak boleh berada langsung di <tr>)
 $rowForm = static fn(string $id, string $action): string => '<form id="' . e($id) . '" method="post" action="' . e($action) . '">' . csrf_field() . '</form>';
 
-// Kolom aksi per baris: baris tabel selalu terbuka untuk diubah; klik [Simpan] untuk menyimpan.
-$rowActions = static fn(string $fid): string => '<button form="' . e($fid) . '" class="btn btn-sm" type="submit" data-no-lock data-row-save>Simpan</button>';
+// Kolom aksi per baris (seperti HME): kolom baris selalu terbuka untuk diubah; klik [Simpan] untuk menyimpan, [Hapus] (di kanan Simpan) bila ada. $delUrl null = tanpa tombol Hapus.
+$rowActions = static function (string $fid, ?string $delUrl = null, string $delMsg = ''): string {
+    $h = '<button form="' . e($fid) . '" class="btn btn-sm" type="submit" data-no-lock data-row-save>Simpan</button>';
+    if ($delUrl !== null) {
+        $h .= ' <form method="post" action="' . e($delUrl) . '" style="display:inline" data-confirm="' . e($delMsg) . ' Tindakan ini tercatat di audit log dan tidak dapat dibatalkan." data-confirm-ok="Ya, hapus">' . csrf_field() . '<button class="btn btn-ghost btn-sm" type="submit" data-no-lock>Hapus</button></form>';
+    }
+    return $h;
+};
 
 // Kotak cari di atas tabel daftar (disaring di sisi klien oleh master.js; mencocokkan teks sel & isi kolom input/pilihan).
 $searchBar = static fn(string $ph): string => '<div class="tbl-tools"><label class="tbl-search"><svg class="i"><use href="#i-search"/></svg><input type="search" class="input" data-table-search placeholder="' . e($ph) . '" autocomplete="off" aria-label="Cari"></label><span class="tbl-count muted" data-table-count aria-live="polite"></span></div>';
@@ -38,7 +44,7 @@ $searchBar = static fn(string $ph): string => '<div class="tbl-tools"><label cla
         <td><select form="<?= $fid ?>" class="input" name="kind" aria-label="Jenis"><?= $kindOpts($r['kind']) ?></select></td>
         <td class="r num"><?= number_format((int) $r['n'], 0, ',', '.') ?></td>
         <td><label class="check"><input form="<?= $fid ?>" type="checkbox" name="is_active" value="1" <?= $r['is_active'] ? 'checked' : '' ?>></label></td>
-        <td class="r nowrap"><?= $rowActions($fid) ?></td>
+        <td class="r nowrap"><?= $rowActions($fid, url('/master/categories/' . (int) $r['id'] . '/delete'), 'Hapus kategori ' . $r['name'] . '?') ?></td>
       </tr>
     <?php endforeach; ?>
     </tbody></table></div>
@@ -63,7 +69,7 @@ $searchBar = static fn(string $ph): string => '<div class="tbl-tools"><label cla
         <td><?= $rowForm($fid, url('/master/projects/' . (int) $r['id'])) ?><input form="<?= $fid ?>" class="input" name="name" value="<?= e($r['name']) ?>" maxlength="160" required aria-label="Nama"></td>
         <td class="r num"><?= number_format((int) $r['n'], 0, ',', '.') ?></td>
         <td><label class="check"><input form="<?= $fid ?>" type="checkbox" name="is_active" value="1" <?= $r['is_active'] ? 'checked' : '' ?>></label></td>
-        <td class="r nowrap"><?= $rowActions($fid) ?></td>
+        <td class="r nowrap"><?= $rowActions($fid, url('/master/projects/' . (int) $r['id'] . '/delete'), 'Hapus proyek ' . $r['name'] . '?') ?></td>
       </tr>
     <?php endforeach; ?>
     </tbody></table></div>
@@ -172,24 +178,36 @@ $showLimit = $isEdit && ($edit['kind'] === 'facility' || $edit['credit_limit'] !
   <div class="card-head"><h2>Tambah rekening lawan</h2></div>
   <form method="post" action="<?= e(url('/master/counterparties')) ?>" class="filters">
     <?= csrf_field() ?>
-    <div class="field grow"><label for="ncl">Bank / rekening pihak</label><input class="input" id="ncl" name="label" maxlength="255" required placeholder="mis. BCA 0490393030 a.n. PT Contoh" autocomplete="off"></div>
+    <div class="field grow"><label for="ncp">Nama customer / supplier (Pihak)</label><input class="input" id="ncp" name="party" list="cpParties" maxlength="255" placeholder="mis. PT. Contoh Abadi" autocomplete="off"></div>
+    <div class="field" style="flex:0 1 150px"><label for="ncb">Nama bank</label><input class="input" id="ncb" name="bank" maxlength="80" required placeholder="mis. BCA" autocomplete="off"></div>
+    <div class="field" style="flex:0 1 190px"><label for="ncn">No. rekening</label><input class="input" id="ncn" name="account_no" maxlength="40" inputmode="numeric" placeholder="mis. 1234567890" autocomplete="off"></div>
+    <div class="field grow"><label for="nch">Nama pemilik rekening</label><input class="input" id="nch" name="account_holder" maxlength="160" placeholder="mis. Agus Djoko" autocomplete="off"></div>
     <div class="field" style="flex:0 0 auto"><button class="btn" type="submit">Tambah</button></div>
   </form>
-  <p class="help mt-1 mb-0">Daftar ini menjadi pilihan dropdown <b>Bank / rekening pihak</b> di formulir transaksi (hanya terlihat Super Admin). Teks yang dipilih disalin ke transaksi; mengubah teks di sini ikut memperbarui transaksi yang memakainya. Rekening yang dinonaktifkan tidak muncul lagi di dropdown, tetapi transaksi lama tetap utuh.</p>
+  <datalist id="cpParties"><?php foreach (($parties ?? []) as $pt): ?><option value="<?= e($pt['name']) ?>"><?php endforeach; ?></datalist>
+  <p class="help mt-1 mb-0">Satu rekening lawan terdiri dari <b>Pihak</b> (customer/supplier dari tab <a href="<?= e(url('/master?tab=parties')) ?>">Customer</a>), <b>bank</b>, <b>no. rekening</b>, dan <b>nama pemilik rekening</b> (a.n. di buku tabungan, boleh berbeda dari Pihak). Daftar ini menjadi pilihan dropdown <b>Bank / rekening pihak</b> di formulir transaksi (hanya terlihat Super Admin); memilih Pihak di formulir mengisi rekeningnya otomatis, dan sebaliknya. Teks bank + no. yang dipilih disalin ke transaksi; mengubah teks di sini ikut memperbarui transaksi yang memakainya. Kolom <b>Pihak</b> bisa diubah langsung di tabel (lalu klik Simpan): pilih nama yang sudah ada untuk mengalihkan rekening, atau ketik nama baru untuk mengganti nama pihak. Rekening yang dinonaktifkan tidak muncul lagi di dropdown, tetapi transaksi lama tetap utuh.</p>
 </section>
 <section class="card card-flush">
-  <?= $searchBar('Cari rekening lawan…') ?>
+  <?= $searchBar('Cari rekening lawan (pihak / bank / no. rekening / pemilik)…') ?>
   <div class="table-wrap"><table class="tbl">
-    <thead><tr><th>Bank / rekening pihak</th><th class="r">Transaksi</th><th>Aktif</th><th class="r">Aksi</th></tr></thead>
+    <thead><tr><th>Pihak (customer / supplier)</th><th>Bank / rekening pihak</th><th>Nama pemilik rekening</th><th class="r">Transaksi</th><th>Aktif</th><th class="r">Aksi</th></tr></thead>
     <tbody>
     <?php foreach ($rows as $r): $fid = 'mq' . (int) $r['id']; ?>
       <tr>
-        <td><?= $rowForm($fid, url('/master/counterparties/' . (int) $r['id'])) ?><input form="<?= $fid ?>" class="input" name="label" value="<?= e($r['label']) ?>" maxlength="255" required aria-label="Bank / rekening pihak"></td>
-        <td class="r num"><?= number_format((int) $r['n'], 0, ',', '.') ?></td>
+        <td><?= $rowForm($fid, url('/master/counterparties/' . (int) $r['id'])) ?><input form="<?= $fid ?>" class="input" name="party" list="cpParties" value="<?= e((string) ($r['party_name'] ?? '')) ?>" maxlength="255" autocomplete="off" aria-label="Pihak (customer / supplier)" placeholder="—"></td>
+        <td><input form="<?= $fid ?>" class="input" name="label" value="<?= e($r['label']) ?>" maxlength="255" required aria-label="Bank / rekening pihak"></td>
+        <td><input form="<?= $fid ?>" class="input" name="account_holder" value="<?= e((string) ($r['account_holder'] ?? '')) ?>" maxlength="160" autocomplete="off" aria-label="Nama pemilik rekening" placeholder="—"></td>
+        <td class="r num"><?= number_format((int) $r['n'], 0, ',', '.') ?>
+          <?php if ((int) ($r['unlinked'] ?? 0) > 0): $aid = 'mqa' . (int) $r['id']; ?>
+            <form id="<?= $aid ?>" method="post" action="<?= e(url('/master/counterparties/' . (int) $r['id'] . '/attach')) ?>" data-confirm="Hubungkan <?= (int) $r['unlinked'] ?> transaksi atas nama pihak ini yang kolom rekeningnya masih kosong ke rekening ini?" data-confirm-title="Tautkan transaksi" data-confirm-ok="Ya, tautkan"><?= csrf_field() ?></form>
+            <div><button form="<?= $aid ?>" class="btn btn-ghost btn-sm" type="submit" data-no-lock title="Transaksi atas nama pihak ini yang belum punya rekening">+<?= (int) $r['unlinked'] ?> tanpa rekening · Tautkan</button></div>
+          <?php endif; ?>
+        </td>
         <td><label class="check"><input form="<?= $fid ?>" type="checkbox" name="is_active" value="1" <?= $r['is_active'] ? 'checked' : '' ?>></label></td>
-        <td class="r nowrap"><?= $rowActions($fid) ?></td>
+        <td class="r nowrap"><?= $rowActions($fid, url('/master/counterparties/' . (int) $r['id'] . '/delete'), 'Hapus rekening lawan ' . $r['label'] . '?') ?></td>
       </tr>
     <?php endforeach; ?>
+    <?php if (!$rows): ?><tr><td colspan="6" class="muted">Belum ada rekening lawan.</td></tr><?php endif; ?>
     </tbody></table></div>
 </section>
 
@@ -213,7 +231,7 @@ $showLimit = $isEdit && ($edit['kind'] === 'facility' || $edit['credit_limit'] !
         <td><?= $rowForm($fid, url('/master/suppliers/' . (int) $r['id'])) ?><input form="<?= $fid ?>" class="input" name="name" value="<?= e($r['name']) ?>" maxlength="160" required aria-label="Nama supplier"></td>
         <td class="r num"><?= number_format((int) $r['n'], 0, ',', '.') ?></td>
         <td><label class="check"><input form="<?= $fid ?>" type="checkbox" name="is_active" value="1" <?= $r['is_active'] ? 'checked' : '' ?>></label></td>
-        <td class="r nowrap"><?= $rowActions($fid) ?></td>
+        <td class="r nowrap"><?= $rowActions($fid, url('/master/suppliers/' . (int) $r['id'] . '/delete'), 'Hapus supplier ' . $r['name'] . '?') ?></td>
       </tr>
     <?php endforeach; ?>
     <?php if (!$rows): ?><tr><td colspan="4" class="muted">Belum ada supplier.</td></tr><?php endif; ?>
@@ -240,7 +258,7 @@ $showLimit = $isEdit && ($edit['kind'] === 'facility' || $edit['credit_limit'] !
         <td><?= $rowForm($fid, url('/master/parties/' . (int) $r['id'])) ?><input form="<?= $fid ?>" class="input" name="name" value="<?= e($r['name']) ?>" maxlength="255" required aria-label="Nama customer"></td>
         <td class="r num"><?= number_format((int) $r['n'], 0, ',', '.') ?></td>
         <td><label class="check"><input form="<?= $fid ?>" type="checkbox" name="is_active" value="1" <?= $r['is_active'] ? 'checked' : '' ?>></label></td>
-        <td class="r nowrap"><?= $rowActions($fid) ?></td>
+        <td class="r nowrap"><?= $rowActions($fid, url('/master/parties/' . (int) $r['id'] . '/delete'), 'Hapus customer ' . $r['name'] . '?') ?></td>
       </tr>
     <?php endforeach; ?>
     <?php if (!$rows): ?><tr><td colspan="4" class="muted">Belum ada customer.</td></tr><?php endif; ?>

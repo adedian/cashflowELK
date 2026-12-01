@@ -178,11 +178,15 @@
       if (!window.ELK || !window.ELK.api) return;
       ui.list.textContent = '';
       ui.list.appendChild(el('li', 'combo-empty combo-loading', 'Menambahkan…'));
-      window.ELK.api(createUrl, { method: 'POST', form: new URLSearchParams({ name: name }) }).then(function (j) {
+      var body = new URLSearchParams({ name: name });
+      var pf = sel.getAttribute('data-combo-create-party');   // id kolom Pihak yang ikut dikirim (rekening baru jadi milik pihak itu)
+      var pel = pf ? document.getElementById(pf) : null;
+      if (pel && pel.value) body.append('party', pel.value);
+      window.ELK.api(createUrl, { method: 'POST', form: body }).then(function (j) {
         if (!j || !j.ok) { ui.list.textContent = ''; ui.list.appendChild(el('li', 'combo-empty combo-error', (j && j.error) || 'Gagal menambahkan.')); return; }
         var exists = false;
         Array.prototype.forEach.call(sel.options, function (o) { if (o.value.toLowerCase() === j.name.toLowerCase()) { exists = true; j.name = o.value; } });
-        if (!exists) sel.appendChild(new Option(j.name, j.name));
+        if (!exists) { var no = new Option(j.name, j.name); if (j.party) no.setAttribute('data-party', j.party); sel.appendChild(no); }
         if (j.created && window.ELK.toast) window.ELK.toast('“' + j.name + '” ditambahkan ke master.', 'success', 2500);
         choose(j.name);
       }).catch(function () { ui.list.textContent = ''; ui.list.appendChild(el('li', 'combo-empty combo-error', 'Koneksi terputus — gagal menambahkan.')); });
