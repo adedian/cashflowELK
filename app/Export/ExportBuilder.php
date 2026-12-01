@@ -37,7 +37,8 @@ final class ExportBuilder
 
     /**
      * Bukti Bank Keluar/Masuk untuk transaksi terpilih (ids=1,2,3): satu bukti per halaman, urut tanggal.
-     * Transaksi dibatalkan dilewati. @return array{0:Document,1:string} [dokumen, isi PDF]
+     * Transaksi dengan Nomor Bukti yang sama (rekening sama) adalah SATU bukti: memilih salah satunya mencetak semuanya dalam satu
+     * lembar (uraian digabung, total dijumlahkan), seperti satu transaksi berbaris banyak di HME. Transaksi dibatalkan dilewati. @return array{0:Document,1:string} [dokumen, isi PDF]
      */
     public static function buildBukti(Request $req, array $user): array
     {
@@ -52,19 +53,59 @@ final class ExportBuilder
         if (!$rows) {
             throw new HttpException('Transaksi yang dipilih tidak ditemukan atau sudah dibatalkan.', 422);
         }
-        $projName = array_column(Db::all('SELECT id, name FROM projects'), 'name', 'id');
-        $vouchers = [];
+        // satu bukti = nomor bukti + rekening yang sama (pihak boleh beda: tercetak "A / B"): ambil juga transaksi lain yang sekelompok (bisa di halaman daftar lain)
+        $keyOf = static fn(array $t): string => trim((string) ($t['voucher_code'] ?? '')) === '' ? 'id:' . (int) $t['id']
+            : mb_strtolower(trim((string) $t['voucher_code'])) . '|' . (int) $t['account_id'];
+        $or = [];
+        $bind = [];
+        $seen = [];
         foreach ($rows as $t) {
-            $lines = \App\Services\TransactionService::lines($t);
-            foreach ($lines as &$l) {
-                // proyek ditulis setelah uraian: "uraian - proyek"
-                $pn = $l['project_id'] !== null ? trim((string) ($projName[$l['project_id']] ?? '')) : '';
-                if ($pn !== '') {
-                    $l['description'] = rtrim((string) $l['description']) . ' - ' . $pn;
+            if (trim((string) ($t['voucher_code'] ?? '')) === '' || isset($seen[$keyOf($t)])) {
+                continue;
+            }
+            $seen[$keyOf($t)] = true;
+            $or[] = '(t.voucher_code = ? AND t.account_id = ?)';
+            array_push($bind, trim((string) $t['voucher_code']), (int) $t['account_id']);
+        }
+        if ($or) {
+            $have = array_column($rows, 'id');
+            foreach (Db::all('SELECT t.*, u.full_name AS created_name FROM transactions t LEFT JOIN users u ON u.id = t.created_by WHERE t.voided_at IS NULL AND (' . implode(' OR ', $or) . ') ORDER BY t.tx_date, t.seq, t.id', $bind) as $x) {
+                if (!in_array($x['id'], $have, false)) {
+                    $rows[] = $x;
                 }
             }
-            unset($l);
-            $net = bcsub((string) $t['debit'], (string) $t['credit'], 2);
+            usort($rows, static fn($a, $b) => [$a['tx_date'], (int) $a['seq'], (int) $a['id']] <=> [$b['tx_date'], (int) $b['seq'], (int) $b['id']]);
+        }
+        $groups = [];
+        foreach ($rows as $t) {
+            $groups[$keyOf($t)][] = $t;
+        }
+        $projName = array_column(Db::all('SELECT id, name FROM projects'), 'name', 'id');
+        $accName = array_column(Db::all('SELECT id, name FROM accounts'), 'name', 'id');
+        $catName = array_column(Db::all('SELECT id, name FROM categories'), 'name', 'id');
+        $isAdmin = ($user['role'] ?? '') === 'super_admin';
+        $vouchers = [];
+        foreach ($groups as $grp) {
+            $t = $grp[0];
+            $lines = [];
+            $net = '0.00';
+            $notes = [];
+            $parties = [];
+            foreach ($grp as $g) {
+                foreach (\App\Services\TransactionService::lines($g) as $l) {
+                    $pn = ($l['project_id'] ?? null) !== null ? trim((string) ($projName[$l['project_id']] ?? '')) : '';   // proyek ditulis setelah uraian: "uraian - proyek"
+                    if ($pn !== '') {
+                        $l['description'] = rtrim((string) $l['description']) . ' - ' . $pn;
+                    }
+                    $l['category'] = ($l['category_id'] ?? null) !== null ? trim((string) ($catName[$l['category_id']] ?? '')) : '';   // kolom Perkiraan = kategori biaya baris ini
+                    $lines[] = $l;
+                }
+                $net = bcadd($net, bcsub((string) $g['debit'], (string) $g['credit'], 2), 2);
+                $note = trim((string) ($g['note'] ?? ''));
+                $party = self::partyLine($isAdmin ? (string) ($g['counterparty_detail'] ?? '') : '', (string) ($g['counterparty'] ?? ''));
+                if ($note !== '' && !in_array($note, $notes, true)) { $notes[] = $note; }
+                if ($party !== '' && !in_array($party, $parties, true)) { $parties[] = $party; }
+            }
             $total = '0.00';
             foreach ($lines as $l) {
                 $total = bcadd($total, $l['amount'], 2);
@@ -73,14 +114,33 @@ final class ExportBuilder
                 'kind' => bccomp($net, '0', 2) > 0 ? 'BM' : 'BK',
                 'number' => (string) ($t['voucher_code'] ?? ''),
                 'date' => self::longDate($t['tx_date']),
-                'party' => (string) ($t['counterparty'] ?? ''),
+                'refs' => '',   // No. lampiran/SJ tidak lagi dicetak di bukti BK/BM (permintaan pengguna)
+                'account' => trim((string) ($accName[$t['account_id']] ?? '')),   // rekening perusahaan: dicetak di atas kotak (di luar kotak)
+                // bukti memuat REKENING + PIHAK ("BCA 0886249823 - Gusti Ferdiansyah"); rekening hanya terlihat Super Admin, selain itu / bila kosong tetap nama pihak
+                'party' => implode(' / ', $parties),
                 'by' => (string) ($t['created_name'] ?? ''),   // "Dibuat oleh" = pembuat transaksi (seperti Sistem Stok), bukan pencetak
                 'lines' => $lines,
                 'total' => $total,
+                'note' => implode("
+", $notes),   // catatan transaksi -> kotak CATATAN pada bukti (hanya bila ada)
             ];
         }
         $d = new Document(self::DOCS['bukti'], 'cashflow-bukti-bank', setting('company_name', 'ELK'), (string) ($user['full_name'] ?? ''));
         return [$d, VoucherPdf::build($vouchers, $d, $req->str('paper'))];   // paper: legal (default) | folio | a4
+    }
+
+    /** "<bank + no. rekening> - <nama pihak>"; tanpa rekening = nama pihak saja; nama pihak yang sudah termuat di rekening tidak diulang. */
+    private static function partyLine(string $detail, string $name): string
+    {
+        $name = trim($name);
+        $acct = trim((string) preg_replace('/\s+a\.n\.\s.*$/iu', '', trim($detail)));
+        if ($acct === '') {
+            return $name;
+        }
+        if ($name === '' || mb_stripos($acct, $name) !== false) {
+            return $acct;
+        }
+        return $acct . ' - ' . $name;
     }
 
     public static function build(string $doc, Request $req, array $user): Document

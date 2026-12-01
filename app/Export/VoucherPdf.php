@@ -10,15 +10,20 @@ namespace App\Export;
  *  - halaman POTRET; kertas Legal (215,9 x 355,6 mm; default, kertas yang dipakai pengguna), Folio (215 x 330 mm,
  *    dasar desain stok) atau A4 (pilihan);
  *  - margin kanan/kiri 10 mm; voucher berpadding kiri 14 mm (kanan 0) => kotak voucher mulai 24 mm dari tepi kiri,
- *    lebar = kertas - 34 mm. Sisi ATAS = 5 mm (TOP_MM, atas permintaan pengguna; stok memakai 3 mm yang membuat garis
- *    atas terpotong di printer pengguna, 10 mm dinilai terlalu turun);
+ *    lebar = kertas - 34 mm. Baris nama rekening perusahaan (miring, di LUAR kotak, seperti lembar Excel) mulai 5 mm dari tepi atas
+ *    (TOP_MM, atas permintaan pengguna; stok memakai 3 mm yang membuat garis atas terpotong di printer pengguna, 10 mm dinilai
+ *    terlalu turun); kotak voucher turun TITLE_MM (4,5 mm) di bawahnya => kotak mulai 9,5 mm dari tepi atas;
+ *  - kolom URAIAN memuat KETERANGAN tiap baris (baris teratas), kotak CATATAN memuat kolom Catatan, No. Invoice di baris ke-4 dari bawah;
  *  - voucher mengisi SETENGAH bagian ATAS kertas (tinggi kotak ±138 mm dari y = 5 mm; kaki ±6 mm di bawahnya;
  *    berhenti > 1 cm sebelum garis tengah kertas Folio 165 mm supaya aman dipotong), sisanya kosong;
  *  - font isi 12 px (9 pt), judul 18 px (13,5 pt) tebal, spasi huruf judul kolom 2 px, "KEPERLUAN INTERN" 3 px;
- *  - kolom grid 10,7% (kosong) | 2,5% (KEPERLUAN INTERN) | 12,3% Perkiraan | 57,4% Uraian | 17,1% Jumlah;
+ *  - kolom grid 2,5% (KEPERLUAN INTERN, menempel di tepi kiri; kolom kosong lama 10,7% dihapus) | 21% Perkiraan (dilebarkan atas permintaan pengguna 30 Nov 2026) | 59,4% Uraian | 17,1% Jumlah;
+ *  - kepala: "Dibayarkan Kepada :" dan baris Nomor tebal; di bawahnya "Rekening - Pihak" (dibungkus 2 baris bila panjang);
  *    header 29,25% | 42% | 28,75%; bawah: CATATAN 29,25% + 4 kolom tanda tangan sama lebar;
  *  - 14 baris isi + baris "Ch/G.B. No. | TOTAL"; baris bertambah bila uraian lebih banyak;
  *  - warna: keluar #FF0000 / isian #EDE1E0, masuk #00A651 / isian #E2EFDA;
+ *  - CATATAN: isi catatan transaksi dibungkus di kotak CATATAN (hanya bila terisi). Catatan panjang: font mengecil bertahap (8 → 6 pt), lalu kotak
+ *    bawah (CATATAN + tanda tangan) dipertinggi selama masih aman di atas garis tengah kertas; bila tetap tidak muat, dipotong dengan "...".
  *  - kaki: "Dibuat oleh: <pembuat transaksi> · <tanggal jam> WIB" (abu-abu, 10 px, rata kanan).
  * Digambar langsung (bukan lewat model Sheet) dengan font Helvetica bawaan PDF, sama seperti PdfWriter.
  *
@@ -31,7 +36,8 @@ final class VoucherPdf
     public const PAPER_LABEL = ['legal' => 'Legal (215,9 × 355,6 mm)', 'folio' => 'Folio (215 × 330 mm)', 'a4' => 'A4 (210 × 297 mm)'];
     public const DEFAULT_PAPER = 'legal';
     private const MIN_ROWS = 14;
-    private const TOP_MM = 5.0;       // jarak kotak voucher dari tepi atas kertas (permintaan pengguna: 0,5 cm lebih naik dari 10 mm)
+    private const TOP_MM = 5.0;       // jarak tepi atas kertas ke baris teks di atas kotak (permintaan pengguna: 0,5 cm lebih naik dari 10 mm)
+    private const TITLE_MM = 4.5;     // tinggi baris "nama rekening perusahaan" di atas kotak (di luar kotak, seperti lembar Excel)
     private const KIND = [
         'BK' => ['accent' => 'FF0000', 'fill' => 'EDE1E0', 'title' => 'BUKTI BANK KELUAR', 'who' => 'Dibayarkan Kepada :', 'last' => 'Penerima'],
         'BM' => ['accent' => '00A651', 'fill' => 'E2EFDA', 'title' => 'BUKTI BANK MASUK', 'who' => 'Diterima dari :', 'last' => 'Penyetor'],
@@ -40,7 +46,7 @@ final class VoucherPdf
     private string $o = '';
 
     /**
-     * @param array<int,array{kind:string,number:string,date:string,party:string,by:string,lines:array<int,array{description:string,amount:string}>,total:string}> $vouchers
+     * @param array<int,array{kind:string,number:string,date:string,party:string,by:string,lines:array<int,array{description:string,amount:string}>,total:string,note?:string}> $vouchers
      */
     public static function build(array $vouchers, Document $doc, string $paper = self::DEFAULT_PAPER): string
     {
@@ -180,7 +186,7 @@ final class VoucherPdf
         $pw = $pwMm * $mm;
         $ph = $phMm * $mm;
         $ox = (10 + 14) * $mm;               // margin kiri @page 10 mm + padding kiri voucher 14 mm
-        $oy = self::TOP_MM * $mm;            // jarak kotak dari tepi atas kertas (di atas area tak-tercetak printer)
+        $oy = (self::TOP_MM + self::TITLE_MM) * $mm;   // kotak turun setinggi baris judul perusahaan (di luar kotak); teks mulai ±TOP_MM dari tepi atas
         $W = $pw - $ox - 10 * $mm;           // kanan: margin @page 10 mm, padding kanan 0
         $p = static fn(float $pct): float => $W * $pct / 100;
 
@@ -197,32 +203,68 @@ final class VoucherPdf
         // ukuran teks (12 px = 9 pt)
         $fs = 9.0;
         $pad = 7 * 0.75;                     // padding sel grid 7 px
-        $col = [0.0, $p(10.7), $p(13.2), $p(25.5), $p(82.9), $W];   // blank | label | perkiraan | uraian | jumlah | tepi kanan
+        // kolom kosong di kiri dihapus (permintaan pengguna): KEPERLUAN INTERN menempel di tepi kiri, Perkiraan & Uraian lebih lebar
+        $col = [0.0, 0.0, $p(2.5), $p(23.5), $p(82.9), $W];   // (kosong) | label | perkiraan | uraian | jumlah | tepi kanan
+        $termX = $p(10.7);                   // pembatas label "Terbilang :" | isi terbilang
 
-        // baris isi: uraian yang tidak muat satu baris dibungkus (baris bertambah); baris pertama tiap uraian memuat jumlahnya
+        // baris isi: uraian yang tidak muat satu baris dibungkus ke baris berikut (baris bertambah) dengan ukuran font tetap — tidak dikecilkan;
+        // baris pertama tiap uraian memuat jumlahnya
         $rows = [];
         $uw = ($col[4] - $col[3]) - 2 * $pad;
         foreach ($v['lines'] as $ln) {
-            $z = self::fitSize($ln['description'], false, $fs, 7.6, $uw);   // boleh mengecil sedikit; kalau tetap tidak muat -> bungkus
-            $wrapped = $z !== null ? [$ln['description']] : self::wrap($ln['description'], $fs, $uw);
-            foreach ($wrapped as $i => $t) {
-                $rows[] = ['t' => $t, 'a' => $i === 0 ? $ln['amount'] : null, 'z' => $z ?? $fs];
+            foreach (self::wrap($ln['description'], $fs, $uw) as $i => $t) {
+                $rows[] = ['t' => $t, 'a' => $i === 0 ? $ln['amount'] : null, 'z' => $fs, 'c' => $i === 0 ? trim((string) ($ln['category'] ?? '')) : ''];
             }
         }
-        $sizes = array_filter(array_column($rows, 'z'), static fn($z) => $z < $fs);
-        if ($sizes) {
-            $uni = min($sizes);              // ukuran seragam antar baris yang dikecilkan
-            foreach ($rows as $i => $r) {
-                if ($r['z'] < $fs) {
-                    $rows[$i]['z'] = $uni;
-                }
+        // No. Invoice / PO: italic di baris ke-4 dari bawah kotak URAIAN (baris ke-(nRows-4)); bila panjang, font mengecil lalu dibungkus
+        // ke baris di bawahnya (maks. 3 baris, tetap menyisakan satu baris kosong di dasar). Baris bertambah bila isi sudah memenuhi kotak.
+        $refText = trim((string) ($v['refs'] ?? ''));
+        $refLines = [];
+        $refZ = $fs;
+        if ($refText !== '') {
+            $z = self::fitSize($refText, false, $fs, 6.5, $uw);
+            if ($z !== null) {
+                $refZ = $z;
+                $refLines = [$refText];
+            } else {
+                $refZ = 6.5;
+                $refLines = array_slice(self::wrap($refText, $refZ, $uw), 0, 3);
             }
         }
-        $nRows = max(self::MIN_ROWS, count($rows));
+        $nRows = max(self::MIN_ROWS, count($rows) + ($refLines ? 4 : 0));
         $bodyTop = $hdrH + $headH;
         $lastTop = $bodyTop + $nRows * $rowH;
         $terbTop = $lastTop + $lastH;
         $botTop = $terbTop + $terbH;
+        // Catatan transaksi: muat di kotak CATATAN (lebar 29,25%); bila panjang, font mengecil lalu kotak dipertinggi (batas aman: di atas garis tengah kertas)
+        $cx = 7 * 0.75;
+        $noteTop = 5 * 0.75 + $fs * 0.9 + 4.0;                       // jarak dari botTop ke baris catatan pertama (di bawah judul CATATAN)
+        $noteW = $p(29.25) - 2 * $cx;
+        $noteLines = [];
+        $noteSz = 8.0;
+        $noteText = trim((string) preg_replace('/\n{3,}/', "\n\n", str_replace(["\r\n", "\r"], "\n", (string) ($v['note'] ?? ''))));
+        if ($noteText !== '') {
+            $baseH = $botTop + $sigBand + $sigH;
+            $maxH = max($baseH, $ph / 2 - 14 * $mm - $oy);           // batas bawah kotak: 14 mm di atas garis tengah kertas (ruang kaki + pemotongan)
+            $room = $maxH - $botTop - 3.0 - $noteTop;                  // tinggi tersedia untuk baris catatan
+            $fit = false;
+            for ($noteSz = 8.0; $noteSz >= 6.0 - 0.001; $noteSz -= 0.5) {
+                $noteLines = self::wrap($noteText, $noteSz, $noteW);
+                if (count($noteLines) * $noteSz * 1.2 <= $room) { $fit = true; break; }
+            }
+            if (!$fit) {
+                $noteSz = 6.0;
+                $cap = max(1, (int) floor($room / ($noteSz * 1.2)));
+                $noteLines = array_slice(self::wrap($noteText, $noteSz, $noteW), 0, $cap);
+                $last = rtrim(end($noteLines)) . '...';
+                while (self::tw($last, false, $noteSz) > $noteW && mb_strlen($last) > 4) {
+                    $last = rtrim(mb_substr($last, 0, -4)) . '...';
+                }
+                $noteLines[count($noteLines) - 1] = $last;
+            }
+            $needSigH = $noteTop + count($noteLines) * $noteSz * 1.2 + 3.0 - $sigBand;   // kotak tanda tangan ikut meninggi bila perlu
+            $sigH = max($sigH, $needSigH);
+        }
         $H = $botTop + $sigBand + $sigH;
 
         $this->o = "q\n1 0 0 -1 0 " . self::n($ph) . " cm\n1 0 0 1 " . self::n($ox) . ' ' . self::n($oy) . " cm\n";
@@ -250,7 +292,7 @@ final class VoucherPdf
             $this->line($col[2], $bodyTop + $i * $rowH, $W, $bodyTop + $i * $rowH, $acc);
         }
         $this->box(0, $terbTop, $W, $terbH, $acc);                                      // Terbilang
-        $this->line($col[1], $terbTop, $col[1], $botTop, $acc);
+        $this->line($termX, $terbTop, $termX, $terbTop + $terbH, $acc);
         $this->box(0, $botTop, $W, $H - $botTop, $acc);                                 // CATATAN + tanda tangan
         for ($c = 0; $c < 4; $c++) {
             $this->line($p(29.25 + 17.6875 * $c), $botTop, $p(29.25 + 17.6875 * $c), $H, $acc);
@@ -260,24 +302,54 @@ final class VoucherPdf
         // --- kepala: identitas | perusahaan + judul | nomor + tanggal
         $half = $hdrH / 2;
         $hp = 8 * 0.75;                      // padding sel header 8 px
-        $this->text($hp, self::mid(0, $half, $fs), $K['who'], $fs, 'r', '1A1A1A');
+        $this->text($hp, self::mid(0, $half, $fs), $K['who'], $fs, 'b', '1A1A1A');   // "Dibayarkan Kepada :" tebal
         $pw1 = $p(29.25) - 2 * $hp;
-        $pz = self::fitSize($v['party'], false, $fs, 5.8, $pw1) ?? 5.8;
-        $party = $v['party'];
-        while (self::tw($party, false, $pz) > $pw1 && mb_strlen($party) > 4) {
-            $party = rtrim(mb_substr($party, 0, -2)) . '...';
+        // "Rekening - Pihak" bisa panjang: satu baris sampai 6.8 pt; bila tetap tidak muat, dibungkus jadi dua baris (7.6 -> 4.6 pt);
+        // terakhir dipotong dengan "..."
+        $partyLines = [(string) $v['party']];
+        $pz = self::fitSize($v['party'], false, $fs, 6.8, $pw1);
+        if ($pz === null) {
+            for ($z = 7.6; $z >= 4.6 - 0.001; $z -= 0.2) {
+                $w2 = self::wrap((string) $v['party'], $z, $pw1);
+                if (count($w2) <= 2) {
+                    $partyLines = $w2;
+                    $pz = round($z, 1);
+                    break;
+                }
+            }
         }
-        $this->text($hp, self::mid($half, $half, $pz), $party, $pz, 'r', '1A1A1A');
+        if ($pz === null) {
+            $pz = 4.6;
+            $party = (string) $v['party'];
+            // potong dari teks asli (bukan dari hasil potongan sebelumnya, yang dulu justru memanjang dan membuat loop tak berujung)
+            for ($cut = mb_strlen($party); self::tw($party, false, $pz) > $pw1 && $cut > 4;) {
+                $cut -= 2;
+                $party = rtrim(mb_substr((string) $v['party'], 0, $cut)) . '...';
+            }
+            $partyLines = [$party];
+        }
+        if (count($partyLines) === 1) {
+            $this->text($hp, self::mid($half, $half, $pz), $partyLines[0], $pz, 'r', '1A1A1A');
+        } else {
+            $lh = $pz * 1.2;
+            $y0 = $half + ($half - count($partyLines) * $lh) / 2;
+            foreach ($partyLines as $i => $pl) {
+                $this->text($hp, $y0 + $i * $lh + $pz * 0.95, $pl, $pz, 'r', '1A1A1A');
+            }
+        }
         $midX = $p(29.25 + 21);
-        $this->text($midX, 3 * 0.75 + $fs * 0.9, $doc->company, $fs, 'i', $acc, 'c');
-        $this->text($midX, 3 * 0.75 + $fs * 1.2 + ($hdrH - 3 * 0.75 - $fs * 1.2) / 2 + 13.5 * 0.34, $K['title'], 13.5, 'b', $acc, 'c', 0.75);
+        // nama rekening perusahaan (mis. "PT. Megah Restu Bumi - BCA Loan"): miring, warna aksen, di LUAR kotak tepat di atas garis atas
+        $co = trim((string) ($v['account'] ?? '')) !== '' ? trim((string) $v['account']) : (string) $doc->company;
+        $cz = self::fitSize($co, false, $fs, 5.0, $p(42) - 2 * $hp) ?? 5.0;
+        $this->text($midX, -3.0, $co, $cz, 'i', $acc, 'c');
+        $this->text($midX, self::mid(0, $hdrH, 13.5), $K['title'], 13.5, 'b', $acc, 'c', 0.75);   // judul di tengah sel header
         $rx = $p(71.25);
         $vw = $W - ($rx + $hp + 56 * 0.75 + 14 * 0.75) - $hp;
-        foreach ([[0.0, 'Nomor', $v['number']], [$half, 'Tanggal', $v['date']]] as [$top, $lbl, $val]) {
-            $vz = self::fitSize($val, false, $fs, 5.8, $vw) ?? 5.8;
-            $this->text($rx + $hp, self::mid($top, $half, $fs), $lbl, $fs, 'r', '1A1A1A');
-            $this->text($rx + $hp + 56 * 0.75, self::mid($top, $half, $fs), ':', $fs, 'r', '1A1A1A');
-            $this->text($rx + $hp + 56 * 0.75 + 14 * 0.75, self::mid($top, $half, $vz), $val, $vz, 'r', '1A1A1A');
+        foreach ([[0.0, 'Nomor', $v['number'], 'b'], [$half, 'Tanggal', $v['date'], 'r']] as [$top, $lbl, $val, $ft]) {   // baris Nomor tebal
+            $vz = self::fitSize($val, $ft === 'b', $fs, 5.8, $vw) ?? 5.8;
+            $this->text($rx + $hp, self::mid($top, $half, $fs), $lbl, $fs, $ft, '1A1A1A');
+            $this->text($rx + $hp + 56 * 0.75, self::mid($top, $half, $fs), ':', $fs, $ft, '1A1A1A');
+            $this->text($rx + $hp + 56 * 0.75 + 14 * 0.75, self::mid($top, $half, $vz), $val, $vz, $ft, '1A1A1A');
         }
 
         // --- judul kolom (tebal, spasi huruf 2 px)
@@ -289,9 +361,22 @@ final class VoucherPdf
         // --- "KEPERLUAN INTERN" vertikal di kolom label (terbaca dari bawah ke atas), berpusat pada tinggi grid
         $this->text(($hdrH + $terbTop) / 2, ($col[1] + $col[2]) / 2 + $fs * 0.34, 'KEPERLUAN INTERN', $fs, 'r', $acc, 'c', 3 * 0.75, true);
 
-        // --- isi: uraian & jumlah ("Rp" kiri, angka kanan)
+        // --- isi: kategori biaya (kolom Perkiraan), uraian & jumlah ("Rp" kiri, angka kanan)
+        $cw = ($col[3] - $col[2]) - 2 * $pad;
         foreach ($rows as $i => $r) {
             $top = $bodyTop + $i * $rowH;
+            if (($r['c'] ?? '') !== '') {   // kategori baris uraian ini, sebaris dengan uraiannya; mengecil lalu dipotong "..." bila tak muat
+                $cz = self::fitSize($r['c'], false, $fs, 6.5, $cw);
+                $ct = $r['c'];
+                if ($cz === null) {
+                    $cz = 6.5;
+                    while (self::tw($ct . '...', false, $cz) > $cw && mb_strlen($ct) > 1) {
+                        $ct = mb_substr($ct, 0, -1);
+                    }
+                    $ct = rtrim($ct) . '...';
+                }
+                $this->text($col[2] + $pad, self::mid($top, $rowH, $cz), $ct, $cz, 'r', '1A1A1A');
+            }
             $this->text($col[3] + $pad, self::mid($top, $rowH, $r['z']), $r['t'], $r['z'], 'r', '1A1A1A');
             if ($r['a'] !== null) {
                 $neg = bccomp($r['a'], '0', 2) < 0;
@@ -302,9 +387,12 @@ final class VoucherPdf
             }
         }
 
-        // --- Ch/G.B. No. (membungkus jadi dua baris) + TOTAL
-        $this->text($col[2] + $pad, $lastTop + $lastH / 2 - 1.2, 'Ch/G.B. No.', $fs, 'b', '1A1A1A');
-        $this->text($col[2] + $pad, $lastTop + $lastH / 2 - 1.2 + $fs * 1.3, ':', $fs, 'b', '1A1A1A');
+        foreach ($refLines as $i => $rl) {
+            $this->text($col[3] + $pad, self::mid($bodyTop + ($nRows - 4 + $i) * $rowH, $rowH, $refZ), $rl, $refZ, 'i', '1A1A1A');
+        }
+
+        // --- Ch/G.B. No. (kolom Perkiraan kini cukup lebar: satu baris) + TOTAL
+        $this->text($col[2] + $pad, self::mid($lastTop, $lastH, $fs), 'Ch/G.B. No. :', $fs, 'b', '1A1A1A');
         $tot = self::num($v['total']);
         $tz = self::fitSize($tot, true, $fs, 5.5, $col[5] - $col[4] - 2 * $pad - 14) ?? 5.5;
         $this->text($col[4] - $pad, self::mid($lastTop, $lastH, $fs), 'TOTAL :', $fs, 'b', '1A1A1A', 'r');
@@ -314,14 +402,16 @@ final class VoucherPdf
         // --- Terbilang
         $this->text(4 * 0.75 + 3, self::mid($terbTop, $terbH, $fs), 'Terbilang :', $fs, 'b', '1A1A1A');
         $words = $v['lines'] ? terbilang($v['total']) : '';
-        $maxW = $W - $col[1] - 2 * $pad;
+        $maxW = $W - $termX - 2 * $pad;
         $ts = self::fitSize($words, false, $fs, 5.0, $maxW) ?? 5.0;   // terbilang panjang: kecilkan agar muat satu baris
-        $this->text($col[1] + $pad, self::mid($terbTop, $terbH, $ts), $words, $ts, 'i', '1A1A1A');
+        $this->text($termX + $pad,self::mid($terbTop, $terbH, $ts), $words, $ts, 'i', '1A1A1A');
 
         // --- CATATAN + tanda tangan
-        $cx = 7 * 0.75;
         $this->text($cx, $botTop + 5 * 0.75 + $fs * 0.9, 'CATATAN :', $fs, 'b', $acc);
         $this->line($cx, $botTop + 5 * 0.75 + $fs * 0.9 + 1.4, $cx + self::tw('CATATAN :', true, $fs), $botTop + 5 * 0.75 + $fs * 0.9 + 1.4, $acc, 0.7);
+        foreach ($noteLines as $i => $nl) {
+            $this->text($cx, $botTop + $noteTop + ($i + 1) * $noteSz * 1.2 - $noteSz * 0.25, $nl, $noteSz, 'r', '1A1A1A');
+        }
         foreach (['Pembukuan', 'Mengetahui', 'Kasir', $K['last']] as $i => $lbl) {
             $this->text($p(29.25 + 17.6875 * ($i + 0.5)), self::mid($botTop, $sigBand, $fs), $lbl, $fs, 'b', 'FFFFFF', 'c');
         }

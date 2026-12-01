@@ -6,10 +6,11 @@
   var res = document.getElementById('txResults');
 
   /* --- daftar: centang transaksi untuk Cetak Detail (bukti BK/BM). Pilihan bertahan antar halaman/filter selama tab terbuka. --- */
-  var SEL_KEY = 'cf_tx_sel', SEL_MAX = 200;
-  var sel = [];
+  var SEL_KEY = 'cf_tx_sel', SEL_KEYS = 'cf_tx_selkeys', SEL_MAX = 200;
+  var sel = [], vkeys = {};   // vkeys: id transaksi -> kunci kelompok (nomor bukti|rekening|pihak) untuk transaksi terpilih
   try { var j = JSON.parse(window.sessionStorage.getItem(SEL_KEY) || '[]'); if (Array.isArray(j)) sel = j.map(String); } catch (x) { /* sessionStorage tidak tersedia: pilihan hanya di memori */ }
-  function saveSel() { try { window.sessionStorage.setItem(SEL_KEY, JSON.stringify(sel)); } catch (x) { /* abaikan */ } }
+  try { var jk = JSON.parse(window.sessionStorage.getItem(SEL_KEYS) || '{}'); if (jk && typeof jk === 'object') vkeys = jk; } catch (x) { /* abaikan */ }
+  function saveSel() { try { window.sessionStorage.setItem(SEL_KEY, JSON.stringify(sel)); window.sessionStorage.setItem(SEL_KEYS, JSON.stringify(vkeys)); } catch (x) { /* abaikan */ } }
   function applySel() {
     if (!res) return;
     var boxes = res.querySelectorAll('.tx-sel:not(:disabled)');
@@ -20,8 +21,12 @@
       all.checked = boxes.length > 0 && on === boxes.length;
       all.indeterminate = on > 0 && on < boxes.length;
     }
+    // nomor bukti yang sama = satu bukti (satu lembar cetak): hitung per kelompok
+    var groups = {};
+    sel.forEach(function (id) { groups[vkeys[id] || ('id:' + id)] = 1; });
+    var n = Object.keys(groups).length;
     var cnt = res.querySelector('#txSelCount'), btn = res.querySelector('#txPrintSel'), clr = res.querySelector('#txSelClear');
-    if (cnt) cnt.textContent = sel.length ? sel.length + ' dipilih' : '';
+    if (cnt) cnt.textContent = n ? n + ' bukti dipilih' : '';
     if (clr) clr.hidden = !sel.length;
     if (btn) {
       btn.disabled = !sel.length;
@@ -34,21 +39,37 @@
       if (sel.length >= SEL_MAX) { H.toast('Maksimal ' + SEL_MAX + ' bukti sekali cetak.', 'warn', 3500); return false; }
       sel.push(id);
     }
-    if (!on && i !== -1) sel.splice(i, 1);
+    if (!on && i !== -1) { sel.splice(i, 1); delete vkeys[id]; }
     return true;
+  }
+  // centang satu = semua transaksi sekelompok (nomor bukti + rekening + pihak sama) ikut tercentang / terlepas; server juga menggabungkan
+  // anggota kelompok yang berada di halaman lain saat mencetak
+  function toggleGroup(box, on) {
+    var vk = box.getAttribute('data-vkey');
+    var ids = [box.value];
+    if (vk) {
+      Array.prototype.forEach.call(res.querySelectorAll('.tx-sel:not(:disabled)'), function (b) { if (b.getAttribute('data-vkey') === vk && ids.indexOf(b.value) === -1) ids.push(b.value); });
+      Object.keys(vkeys).forEach(function (id) { if (vkeys[id] === vk && ids.indexOf(id) === -1) ids.push(id); });
+    }
+    var ok = true;
+    ids.forEach(function (id) {
+      if (!toggleId(id, on)) { ok = false; return; }
+      if (on && vk) vkeys[id] = vk;
+    });
+    return ok;
   }
   if (res) {
     res.addEventListener('change', function (e) {
       var t = e.target;
       if (t.classList.contains('tx-sel')) {
-        if (!toggleId(t.value, t.checked)) t.checked = false;
+        if (!toggleGroup(t, t.checked)) t.checked = false;
       } else if (t.id === 'txSelAll') {
-        Array.prototype.forEach.call(res.querySelectorAll('.tx-sel:not(:disabled)'), function (b) { if (toggleId(b.value, t.checked)) b.checked = t.checked; });
+        Array.prototype.forEach.call(res.querySelectorAll('.tx-sel:not(:disabled)'), function (b) { toggleGroup(b, t.checked); });
       } else return;
       saveSel(); applySel();
     });
     res.addEventListener('click', function (e) {
-      if (e.target.id === 'txSelClear') { sel = []; saveSel(); applySel(); }
+      if (e.target.id === 'txSelClear') { sel = []; vkeys = {}; saveSel(); applySel(); }
     });
     applySel();
   }

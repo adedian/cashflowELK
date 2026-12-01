@@ -18,7 +18,7 @@ $net = bcsub($res['sum_debit'], $res['sum_credit'], 2);
     <span class="tx-selbar">
       <span class="sel-count" id="txSelCount" aria-live="polite"></span>
       <button type="button" class="sel-clear" id="txSelClear" hidden>Hapus pilihan</button>
-      <button type="button" class="btn btn-ghost btn-sm" id="txPrintSel" data-export="bukti" data-export-title="Bukti Bank (BK/BM)" data-export-query="" disabled title="Centang transaksi pada tabel, lalu cetak bukti BK/BM-nya"><svg class="i i-sm"><use href="#i-print"/></svg>Cetak Detail</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="txPrintSel" data-export="bukti" data-export-title="Bukti Bank (BK/BM)" data-export-query="" disabled title="Centang transaksi pada tabel, lalu cetak bukti BK/BM-nya (nomor bukti yang sama otomatis tercetak dalam satu lembar)"><svg class="i i-sm"><use href="#i-print"/></svg>Cetak Detail</button>
     </span>
     <?php endif; ?>
     <?= export_button('transaksi', $base) ?>
@@ -49,15 +49,21 @@ $net = bcsub($res['sum_debit'], $res['sum_credit'], 2);
       </tr>
     </thead>
     <tbody>
-    <?php $prevId = null; foreach ($rows as $t):
+    <?php $prevId = null; $seenVoucher = []; foreach ($rows as $t):
         $firstOfTx = $prevId !== (int) $t['id'];   // satu transaksi bisa tampil beberapa baris (satu per uraian); kotak centang hanya di baris pertama
         $prevId = (int) $t['id'];
         $void = $t['voided_at'] !== null;
+        // nomor bukti yang sama (rekening sama) = satu bukti: kotak centang hanya di baris paling atas kelompoknya; memilihnya mencetak semua baris kelompok
+        if ($firstOfTx && !$void && trim((string) ($t['voucher_code'] ?? '')) !== '') {
+            $vk = mb_strtolower(trim((string) $t['voucher_code']) . '|' . ($t['account_code'] ?? ''));
+            if (isset($seenVoucher[$vk])) { $firstOfTx = false; }
+            $seenVoucher[$vk] = true;
+        }
         $inn = bccomp((string) $t['debit'], '0', 2) !== 0;
         $out = bccomp((string) $t['credit'], '0', 2) !== 0;
     ?>
       <tr class="<?= $void ? 'voided' : '' ?>">
-        <?php if (can_export()): ?><td class="c-sel no-print" data-label="Pilih"><?php if ($firstOfTx): ?><input type="checkbox" class="tx-sel" value="<?= (int) $t['id'] ?>"<?= $void ? ' disabled title="Transaksi dibatalkan tidak dicetak"' : '' ?> aria-label="Pilih transaksi <?= e($t['voucher_code'] ?: '#' . (int) $t['id']) ?>"><?php endif; ?></td><?php endif; ?>
+        <?php if (can_export()): ?><td class="c-sel no-print" data-label="Pilih"><?php if ($firstOfTx): ?><input type="checkbox" class="tx-sel" value="<?= (int) $t['id'] ?>"<?= trim((string) ($t['voucher_code'] ?? '')) !== '' ? ' data-vkey="' . e(mb_strtolower(trim((string) $t['voucher_code']) . '|' . ($t['account_code'] ?? ''))) . '"' : '' ?><?= $void ? ' disabled title="Transaksi dibatalkan tidak dicetak"' : '' ?> aria-label="Pilih transaksi <?= e($t['voucher_code'] ?: '#' . (int) $t['id']) ?>"><?php endif; ?></td><?php endif; ?>
         <td data-label="Tgl" class="nowrap c-tgl"><?= e(fmt_date($t['tx_date'])) ?><div class="sub" title="<?= e($t['account_name']) ?>"><?= e($t['account_code']) ?></div></td>
         <td data-label="Nomor Bukti" class="nowrap c-code"><?php if (can_export() && !$void && !empty($t['voucher_code'])): /* klik Nomor Bukti = langsung ke pratinjau/cetak bukti BK/BM transaksi ini (berdasarkan ID transaksi) */ ?><a href="#" class="code-print" data-export="bukti" data-export-title="Bukti Bank (BK/BM)" data-export-query="ids=<?= (int) $t['id'] ?>" title="Cetak bukti <?= e($t['voucher_code']) ?>"><?= e($t['voucher_code']) ?></a><?php else: ?><?= e($t['voucher_code'] ?? '') ?><?php endif; ?></td>
         <td data-label="Rekening Lawan" class="c-party">
