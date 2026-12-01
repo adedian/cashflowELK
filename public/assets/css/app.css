@@ -1260,3 +1260,7 @@ body.auth-body .watermark { position: fixed; left: 0; right: 0; bottom: 0; paddi
   body.tx-fit #txResults > .pager, body.tx-fit #txResults > .empty { flex: none; }
   body.tx-fit .main > .watermark { flex: none; margin-top: 0; padding: 0 16px 6px; }
 }
+
+/* Nomor Bukti pada daftar Transaksi = tautan ke cetak bukti BK/BM */
+.tbl.tx a.code-print { color: var(--brand); font-weight: 600; text-decoration: none; }
+.tbl.tx a.code-print:hover { text-decoration: underline; }
