@@ -65,18 +65,19 @@ final class DebtService
     }
 
     /** @return array{rows:array,total:int,tot:array,pages:int,page:int} */
-    public static function search(array $f, int $page, ?string $today = null): array
+    public static function search(array $f, int $page, ?string $today = null, bool $all = false): array
     {
         $today ??= ReminderService::today();
         $q = self::where($f, $today);
         $count = (int) Db::val('SELECT COUNT(*) ' . self::BASE . $q['where'], $q['params']);
-        $pages = max(1, (int) ceil($count / self::PER_PAGE));
+        $pages = $all ? 1 : max(1, (int) ceil($count / self::PER_PAGE));
         $page = min(max(1, $page), $pages);
         // Hutang Direksi: pinjaman terlama (tanggal setoran paling awal) di atas; jenis lain: jatuh tempo terdekat
         $order = self::isLoan((string) ($f['category'] ?? '')) ? '(d.debt_date IS NULL), d.debt_date' : '(d.due_date IS NULL), d.due_date';
         $rows = Db::all(
             'SELECT d.*, COALESCE(p.paid, 0) AS paid, p.last_pay, d.amount - COALESCE(p.paid, 0) AS remaining ' . self::BASE . $q['where']
-            . ' ORDER BY (d.amount - COALESCE(p.paid, 0) <= ' . self::EPS . '), ' . $order . ', d.id LIMIT ' . self::PER_PAGE . ' OFFSET ' . (($page - 1) * self::PER_PAGE),
+            . ($all ? ' ORDER BY ' . $order . ', d.id LIMIT 5000'
+                : ' ORDER BY (d.amount - COALESCE(p.paid, 0) <= ' . self::EPS . '), ' . $order . ', d.id LIMIT ' . self::PER_PAGE . ' OFFSET ' . (($page - 1) * self::PER_PAGE)),
             $q['params']
         );
         $tot = Db::one(

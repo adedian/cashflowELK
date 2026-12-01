@@ -172,17 +172,44 @@
   /* ---------- sidebar ---------- */
   var body = document.body;
   var mq = window.matchMedia('(max-width: 767px)');
-  var mid = window.matchMedia('(max-width: 1180px)');
-  function toggleMenu() {
-    if (mq.matches) { body.classList.toggle('drawer-open'); return; }
-    if (mid.matches) { body.classList.toggle('sb-expanded'); return; }
-    body.classList.toggle('sb-collapsed');
-    try { localStorage.setItem('elk.sb', body.classList.contains('sb-collapsed') ? '1' : '0'); } catch (e) { /* abaikan */ }
-  }
-  try { if (localStorage.getItem('elk.sb') === '1' && !mid.matches) body.classList.add('sb-collapsed'); } catch (e) { /* abaikan */ }
+  /* Desktop/tablet: selalu mulai sebagai rail ikon; tombol menu membuka (sb-expanded), memilih menu / klik latar / Esc menutup. */
+  function closeMenu() { body.classList.remove('drawer-open', 'sb-expanded'); }
+  function toggleMenu() { body.classList.toggle(mq.matches ? 'drawer-open' : 'sb-expanded'); }
+  try { localStorage.removeItem('elk.sb'); } catch (e) { /* abaikan */ }   // preferensi lama (sidebar terbuka/ciut) tidak dipakai lagi
   var mb = document.getElementById('menuBtn'); if (mb) mb.addEventListener('click', toggleMenu);
   var more = document.getElementById('moreBtn'); if (more) more.addEventListener('click', function () { body.classList.toggle('drawer-open'); });
-  var sc = document.getElementById('scrim'); if (sc) sc.addEventListener('click', function () { body.classList.remove('drawer-open', 'sb-expanded'); });
+  var sc = document.getElementById('scrim'); if (sc) sc.addEventListener('click', closeMenu);
+  var sbEl = document.getElementById('sidebar');
+  if (sbEl) sbEl.addEventListener('click', function (ev) {
+    var t = ev.target.closest ? ev.target.closest('a.sb-link, button.sb-link') : null;
+    if (t && t.id !== 'installBtn') closeMenu();
+  });
+  /* Tooltip nama menu: saat sidebar berupa rail ikon, hanya ikon yang disentuh/difokus yang memunculkan namanya di sampingnya. */
+  var tip = null;
+  function hideTip() { if (tip) tip.classList.remove('on'); }
+  function showTip(el) {
+    if (mq.matches || body.classList.contains('sb-expanded')) { hideTip(); return; }
+    var txt = el.getAttribute('data-tip');
+    if (!txt) { hideTip(); return; }
+    if (!tip) { tip = document.createElement('div'); tip.className = 'sb-tip'; tip.setAttribute('role', 'tooltip'); body.appendChild(tip); }
+    tip.textContent = '';
+    var ic = el.querySelector('svg'); if (ic) { var c = ic.cloneNode(true); c.setAttribute('class', 'i'); tip.appendChild(c); }
+    var lb = document.createElement('span'); lb.textContent = txt; tip.appendChild(lb);
+    var r = el.getBoundingClientRect();
+    tip.style.left = Math.round(r.right + 10) + 'px';
+    tip.style.top = Math.round(r.top + r.height / 2) + 'px';
+    tip.classList.add('on');
+  }
+  if (sbEl) {
+    sbEl.addEventListener('mouseover', function (ev) { var t = ev.target.closest ? ev.target.closest('[data-tip]') : null; if (t) showTip(t); else hideTip(); });
+    sbEl.addEventListener('mouseleave', hideTip);
+    sbEl.addEventListener('focusin', function (ev) { var t = ev.target.closest ? ev.target.closest('[data-tip]') : null; if (t) showTip(t); });
+    sbEl.addEventListener('focusout', hideTip);
+    sbEl.addEventListener('click', hideTip);
+    var nv = sbEl.querySelector('.sb-nav'); if (nv) nv.addEventListener('scroll', hideTip, { passive: true });
+  }
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') closeMenu(); });
+  window.addEventListener('pageshow', closeMenu);
 
   /* ---------- flash dari server ---------- */
   try {

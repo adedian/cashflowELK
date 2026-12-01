@@ -71,9 +71,9 @@ final class InvoiceController extends Controller
         $today = ReminderService::today();
         [$where, $p] = $this->where($kind, $q, $status, $today);
         $total = (int) Db::val('SELECT COUNT(*) FROM invoices' . $where, $p);
-        $pages = max(1, (int) ceil($total / self::PER_PAGE));
-        $page = min(max(1, $this->req->int('page', 1)), $pages);
-        $rows = Db::all('SELECT * FROM invoices' . $where . ' ORDER BY (invoice_date IS NULL), invoice_date DESC, id DESC LIMIT ' . self::PER_PAGE . ' OFFSET ' . (($page - 1) * self::PER_PAGE), $p);
+        $pages = 1;   // tampilan per bulan: semua baris yang cocok, dikelompokkan di view
+        $page = 1;
+        $rows = Db::all('SELECT * FROM invoices' . $where . ' ORDER BY (invoice_date IS NULL), invoice_date DESC, id DESC LIMIT 5000', $p);
         $tot = Db::one(
             'SELECT COALESCE(SUM(amount),0) a,
                     COALESCE(SUM(CASE WHEN paid_known = 1 THEN paid ELSE 0 END),0) p,
@@ -98,7 +98,7 @@ final class InvoiceController extends Controller
         foreach (self::KINDS as $k => $label) {
             $tabs[] = ['href' => url('/invoices?kind=' . $k), 'label' => $label, 'active' => $k === $kind];
         }
-        Page::set(['title' => 'Piutang', 'subtitle' => $kind === 'lampu' ? 'Rekap piutang penjualan lampu (tidak memengaruhi saldo kas)' : 'Register invoice & pembayaran proyek (tidak memengaruhi saldo kas)', 'actions' => $actions, 'tabs' => $tabs, 'scripts' => ['invoices.js']]);
+        Page::set(['title' => 'Piutang', 'subtitle' => $kind === 'lampu' ? 'Rekap piutang penjualan lampu (tidak memengaruhi saldo kas)' : 'Register invoice & pembayaran proyek (tidak memengaruhi saldo kas)', 'actions' => $actions, 'tabs' => $tabs, 'scripts' => ['ym-filter.js', 'invoices.js'], 'bodyClass' => 'm-fit']);
         return $this->view('invoices/index', $data);
     }
 

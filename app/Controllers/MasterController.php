@@ -29,18 +29,18 @@ final class MasterController extends Controller
         Page::set(['title' => 'Master Data', 'subtitle' => 'Kategori, proyek, rekening, saldo awal, dan pemetaan kategori dari Excel', 'tabs' => $tabs, 'scripts' => ['master.js']]);
         $data = ['tab' => $tab, 'kinds' => Lookup::KIND_LABEL];
         if ($tab === 'categories') {
-            $data['rows'] = Db::all('SELECT c.*, (SELECT COUNT(DISTINCT t.id) FROM transactions t LEFT JOIN transaction_items i ON i.transaction_id = t.id WHERE t.voided_at IS NULL AND (t.category_id = c.id OR i.category_id = c.id)) AS n FROM categories c ORDER BY FIELD(c.kind,\'pendapatan\',\'biaya\',\'pajak\',\'pembiayaan\',\'transfer\',\'lainnya\'), c.name');
+            $data['rows'] = Db::all('SELECT c.*, (SELECT COUNT(DISTINCT t.id) FROM transactions t LEFT JOIN transaction_items i ON i.transaction_id = t.id WHERE t.voided_at IS NULL AND (t.category_id = c.id OR i.category_id = c.id)) AS n FROM categories c ORDER BY c.name');   // abjad A–Z
         } elseif ($tab === 'projects') {
             $data['rows'] = Db::all('SELECT p.*, (SELECT COUNT(DISTINCT t.id) FROM transactions t LEFT JOIN transaction_items i ON i.transaction_id = t.id WHERE t.voided_at IS NULL AND (t.project_id = p.id OR i.project_id = p.id)) AS n FROM projects p ORDER BY p.name');
         } elseif ($tab === 'accounts') {
-            $data['rows'] = Db::all('SELECT a.*, (SELECT COUNT(*) FROM transactions t WHERE t.account_id = a.id) AS n FROM accounts a ORDER BY a.sort_order, a.id');
+            $data['rows'] = Db::all('SELECT a.*, (SELECT COUNT(*) FROM transactions t WHERE t.account_id = a.id) AS n FROM accounts a ORDER BY a.name, a.id');   // abjad A–Z
             $editId = $this->req->int('edit', 0);
             $data['edit'] = null;
             foreach ($data['rows'] as $r) {
                 if ((int) $r['id'] === $editId) { $data['edit'] = $r; }
             }
         } elseif ($tab === 'counterparties') {
-            $data['rows'] = Db::all('SELECT c.*, (SELECT COUNT(*) FROM transactions t WHERE t.counterparty_detail = c.label AND t.voided_at IS NULL) AS n FROM counterparty_accounts c ORDER BY c.label');
+            $data['rows'] = Db::all('SELECT c.*, (SELECT COUNT(*) FROM transactions t WHERE t.counterparty_detail = c.label AND t.voided_at IS NULL) AS n FROM counterparty_accounts c ORDER BY c.label');   // abjad A–Z
         } elseif ($tab === 'suppliers') {
             $data['rows'] = Db::all('SELECT s.*, (SELECT COUNT(*) FROM debts d WHERE d.supplier_id = s.id AND d.voided_at IS NULL) AS n FROM suppliers s ORDER BY s.name');
         } elseif ($tab === 'parties') {
@@ -51,6 +51,7 @@ final class MasterController extends Controller
                 $first[(int) $r['account_id']] = $r['d'];
             }
             $rows = LedgerService::accounts(null, false);
+            usort($rows, static fn($a, $b) => strcasecmp((string) $a['name'], (string) $b['name']));   // abjad A–Z
             foreach ($rows as &$r) {
                 $r['first_tx'] = $first[(int) $r['id']] ?? null;
             }
@@ -69,7 +70,7 @@ final class MasterController extends Controller
                 $r['n'] = $counts[$r['raw_text']] ?? 0;
             }
             unset($r);
-            usort($rows, static fn($a, $b) => [$b['n'], $a['raw_text']] <=> [$a['n'], $b['raw_text']]);
+            usort($rows, static fn($a, $b) => strcasecmp((string) $a['raw_text'], (string) $b['raw_text']));   // abjad A–Z
             $data['rows'] = $rows;
             $data['categories'] = Lookup::categories();
             $data['projects'] = Lookup::projects();

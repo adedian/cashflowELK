@@ -9,6 +9,12 @@ $kindOpts = static function (string $sel) use ($kinds): string {
 };
 // Formulir per-baris tabel memakai atribut form="..." (HTML valid; <form> tidak boleh berada langsung di <tr>)
 $rowForm = static fn(string $id, string $action): string => '<form id="' . e($id) . '" method="post" action="' . e($action) . '">' . csrf_field() . '</form>';
+
+// Kolom aksi per baris: baris tabel selalu terbuka untuk diubah; klik [Simpan] untuk menyimpan.
+$rowActions = static fn(string $fid): string => '<button form="' . e($fid) . '" class="btn btn-sm" type="submit" data-no-lock data-row-save>Simpan</button>';
+
+// Kotak cari di atas tabel daftar (disaring di sisi klien oleh master.js; mencocokkan teks sel & isi kolom input/pilihan).
+$searchBar = static fn(string $ph): string => '<div class="tbl-tools"><label class="tbl-search"><svg class="i"><use href="#i-search"/></svg><input type="search" class="input" data-table-search placeholder="' . e($ph) . '" autocomplete="off" aria-label="Cari"></label><span class="tbl-count muted" data-table-count aria-live="polite"></span></div>';
 ?>
 <?php if ($tab === 'categories'): ?>
 <section class="card">
@@ -22,8 +28,9 @@ $rowForm = static fn(string $id, string $action): string => '<form id="' . e($id
   <p class="help mt-1 mb-0">Jenis <b>Pembiayaan</b> dan <b>Transfer</b> dikeluarkan dari mutasi masuk/keluar usaha (agar pinjaman & pindah dana tidak terhitung ganda). Mengubah jenis kategori langsung memengaruhi dashboard & laporan.</p>
 </section>
 <section class="card card-flush">
+  <?= $searchBar('Cari kategori (nama / jenis)…') ?>
   <div class="table-wrap"><table class="tbl">
-    <thead><tr><th>Nama</th><th>Jenis</th><th class="r">Transaksi</th><th>Aktif</th><th></th></tr></thead>
+    <thead><tr><th>Nama</th><th>Jenis</th><th class="r">Transaksi</th><th>Aktif</th><th class="r">Aksi</th></tr></thead>
     <tbody>
     <?php foreach ($rows as $r): $fid = 'mc' . (int) $r['id']; ?>
       <tr>
@@ -31,7 +38,7 @@ $rowForm = static fn(string $id, string $action): string => '<form id="' . e($id
         <td><select form="<?= $fid ?>" class="input" name="kind" aria-label="Jenis"><?= $kindOpts($r['kind']) ?></select></td>
         <td class="r num"><?= number_format((int) $r['n'], 0, ',', '.') ?></td>
         <td><label class="check"><input form="<?= $fid ?>" type="checkbox" name="is_active" value="1" <?= $r['is_active'] ? 'checked' : '' ?>></label></td>
-        <td><button form="<?= $fid ?>" class="btn btn-ghost btn-sm" type="submit" data-no-lock>Simpan</button></td>
+        <td class="r nowrap"><?= $rowActions($fid) ?></td>
       </tr>
     <?php endforeach; ?>
     </tbody></table></div>
@@ -47,15 +54,16 @@ $rowForm = static fn(string $id, string $action): string => '<form id="' . e($id
   </form>
 </section>
 <section class="card card-flush">
+  <?= $searchBar('Cari proyek…') ?>
   <div class="table-wrap"><table class="tbl">
-    <thead><tr><th>Nama</th><th class="r">Transaksi</th><th>Aktif</th><th></th></tr></thead>
+    <thead><tr><th>Nama</th><th class="r">Transaksi</th><th>Aktif</th><th class="r">Aksi</th></tr></thead>
     <tbody>
     <?php foreach ($rows as $r): $fid = 'mp' . (int) $r['id']; ?>
       <tr>
         <td><?= $rowForm($fid, url('/master/projects/' . (int) $r['id'])) ?><input form="<?= $fid ?>" class="input" name="name" value="<?= e($r['name']) ?>" maxlength="160" required aria-label="Nama"></td>
         <td class="r num"><?= number_format((int) $r['n'], 0, ',', '.') ?></td>
         <td><label class="check"><input form="<?= $fid ?>" type="checkbox" name="is_active" value="1" <?= $r['is_active'] ? 'checked' : '' ?>></label></td>
-        <td><button form="<?= $fid ?>" class="btn btn-ghost btn-sm" type="submit" data-no-lock>Simpan</button></td>
+        <td class="r nowrap"><?= $rowActions($fid) ?></td>
       </tr>
     <?php endforeach; ?>
     </tbody></table></div>
@@ -108,6 +116,7 @@ $showLimit = $isEdit && ($edit['kind'] === 'facility' || $edit['credit_limit'] !
   <p class="help mt-1 mb-0">Nomor rekening, bank, dan pemilik bersifat opsional dan hanya tampil di dashboard bila diisi. Saldo awal & tanggalnya diubah di tab <a href="<?= e(url('/master?tab=opening')) ?>">Saldo Awal</a>.<?= $isEdit ? ' Kode, jenis, dan perhitungan saldo tidak dapat diubah setelah rekening dibuat.' : '' ?></p>
 </section>
 <section class="card card-flush">
+  <?= $searchBar('Cari rekening (kode / nama / jenis / status)…') ?>
   <div class="table-wrap"><table class="tbl">
     <thead><tr><th>Rekening</th><th>Jenis</th><th class="r">Transaksi</th><th>Status</th><th class="r">Aksi</th></tr></thead>
     <tbody>
@@ -169,15 +178,16 @@ $showLimit = $isEdit && ($edit['kind'] === 'facility' || $edit['credit_limit'] !
   <p class="help mt-1 mb-0">Daftar ini menjadi pilihan dropdown <b>Bank / rekening pihak</b> di formulir transaksi (hanya terlihat Super Admin). Teks yang dipilih disalin ke transaksi; mengubah teks di sini ikut memperbarui transaksi yang memakainya. Rekening yang dinonaktifkan tidak muncul lagi di dropdown, tetapi transaksi lama tetap utuh.</p>
 </section>
 <section class="card card-flush">
+  <?= $searchBar('Cari rekening lawan…') ?>
   <div class="table-wrap"><table class="tbl">
-    <thead><tr><th>Bank / rekening pihak</th><th class="r">Transaksi</th><th>Aktif</th><th></th></tr></thead>
+    <thead><tr><th>Bank / rekening pihak</th><th class="r">Transaksi</th><th>Aktif</th><th class="r">Aksi</th></tr></thead>
     <tbody>
     <?php foreach ($rows as $r): $fid = 'mq' . (int) $r['id']; ?>
       <tr>
         <td><?= $rowForm($fid, url('/master/counterparties/' . (int) $r['id'])) ?><input form="<?= $fid ?>" class="input" name="label" value="<?= e($r['label']) ?>" maxlength="255" required aria-label="Bank / rekening pihak"></td>
         <td class="r num"><?= number_format((int) $r['n'], 0, ',', '.') ?></td>
         <td><label class="check"><input form="<?= $fid ?>" type="checkbox" name="is_active" value="1" <?= $r['is_active'] ? 'checked' : '' ?>></label></td>
-        <td><button form="<?= $fid ?>" class="btn btn-ghost btn-sm" type="submit" data-no-lock>Simpan</button></td>
+        <td class="r nowrap"><?= $rowActions($fid) ?></td>
       </tr>
     <?php endforeach; ?>
     </tbody></table></div>
@@ -194,15 +204,16 @@ $showLimit = $isEdit && ($edit['kind'] === 'facility' || $edit['credit_limit'] !
   <p class="help mt-1 mb-0">Daftar ini menjadi pilihan <b>Nama supplier / vendor / pihak pemberi hutang</b> di formulir Hutang (semua jenis: Usaha, Direksi, Lain-lain — nama direksi atau pihak lain juga ditambahkan di sini). Mengubah nama di sini ikut memperbarui hutang yang memakainya. Supplier yang dinonaktifkan tidak muncul lagi di dropdown, tetapi hutang lama tetap utuh.</p>
 </section>
 <section class="card card-flush">
+  <?= $searchBar('Cari supplier…') ?>
   <div class="table-wrap"><table class="tbl">
-    <thead><tr><th>Nama supplier</th><th class="r">Hutang</th><th>Aktif</th><th></th></tr></thead>
+    <thead><tr><th>Nama supplier</th><th class="r">Hutang</th><th>Aktif</th><th class="r">Aksi</th></tr></thead>
     <tbody>
     <?php foreach ($rows as $r): $fid = 'ms' . (int) $r['id']; ?>
       <tr>
         <td><?= $rowForm($fid, url('/master/suppliers/' . (int) $r['id'])) ?><input form="<?= $fid ?>" class="input" name="name" value="<?= e($r['name']) ?>" maxlength="160" required aria-label="Nama supplier"></td>
         <td class="r num"><?= number_format((int) $r['n'], 0, ',', '.') ?></td>
         <td><label class="check"><input form="<?= $fid ?>" type="checkbox" name="is_active" value="1" <?= $r['is_active'] ? 'checked' : '' ?>></label></td>
-        <td><button form="<?= $fid ?>" class="btn btn-ghost btn-sm" type="submit" data-no-lock>Simpan</button></td>
+        <td class="r nowrap"><?= $rowActions($fid) ?></td>
       </tr>
     <?php endforeach; ?>
     <?php if (!$rows): ?><tr><td colspan="4" class="muted">Belum ada supplier.</td></tr><?php endif; ?>
@@ -220,15 +231,16 @@ $showLimit = $isEdit && ($edit['kind'] === 'facility' || $edit['credit_limit'] !
   <p class="help mt-1 mb-0">Daftar ini menjadi pilihan <b>Pihak (penerima/pembayar)</b> di formulir Transaksi. Customer juga dapat ditambah langsung dari dropdown di formulir itu. Mengubah nama di sini ikut memperbarui transaksi yang memakainya. Customer yang dinonaktifkan tidak muncul lagi di dropdown, tetapi transaksi lama tetap utuh.</p>
 </section>
 <section class="card card-flush">
+  <?= $searchBar('Cari customer…') ?>
   <div class="table-wrap"><table class="tbl">
-    <thead><tr><th>Nama customer</th><th class="r">Transaksi</th><th>Aktif</th><th></th></tr></thead>
+    <thead><tr><th>Nama customer</th><th class="r">Transaksi</th><th>Aktif</th><th class="r">Aksi</th></tr></thead>
     <tbody>
     <?php foreach ($rows as $r): $fid = 'mp' . (int) $r['id']; ?>
       <tr>
         <td><?= $rowForm($fid, url('/master/parties/' . (int) $r['id'])) ?><input form="<?= $fid ?>" class="input" name="name" value="<?= e($r['name']) ?>" maxlength="255" required aria-label="Nama customer"></td>
         <td class="r num"><?= number_format((int) $r['n'], 0, ',', '.') ?></td>
         <td><label class="check"><input form="<?= $fid ?>" type="checkbox" name="is_active" value="1" <?= $r['is_active'] ? 'checked' : '' ?>></label></td>
-        <td><button form="<?= $fid ?>" class="btn btn-ghost btn-sm" type="submit" data-no-lock>Simpan</button></td>
+        <td class="r nowrap"><?= $rowActions($fid) ?></td>
       </tr>
     <?php endforeach; ?>
     <?php if (!$rows): ?><tr><td colspan="4" class="muted">Belum ada customer.</td></tr><?php endif; ?>
@@ -250,8 +262,9 @@ foreach ($rows as $r) {
   <div class="card stat"><div class="k">Total pemakaian awal pinjaman</div><div class="v num"><?= e(money($totLoan)) ?></div></div>
 </div>
 <section class="card card-flush">
+  <?= $searchBar('Cari saldo awal (kode / nama rekening)…') ?>
   <div class="table-wrap"><table class="tbl">
-    <thead><tr><th>Kode</th><th>Nama</th><th>Tanggal saldo awal</th><th class="r">Saldo awal (Rp)</th><th class="r">Transaksi</th><th class="r">Saldo sekarang</th><th></th></tr></thead>
+    <thead><tr><th>Kode</th><th>Nama</th><th>Tanggal saldo awal</th><th class="r">Saldo awal (Rp)</th><th class="r">Transaksi</th><th class="r">Saldo sekarang</th><th class="r">Aksi</th></tr></thead>
     <tbody>
     <?php foreach ($rows as $r): $fid = 'mo' . (int) $r['id']; $loan = $r['balance_mode'] === 'liability'; ?>
       <tr class="<?= $r['is_active'] ? '' : 'voided' ?>">
@@ -262,7 +275,7 @@ foreach ($rows as $r) {
         <td class="r"><input form="<?= $fid ?>" class="input num" name="opening_balance" value="<?= e(money($r['opening_balance'], false)) ?>" inputmode="decimal" required aria-label="<?= $loan ? 'Pemakaian awal' : 'Saldo awal' ?>" style="text-align:right;min-width:170px"></td>
         <td class="r num"><?= number_format((int) $r['tx_count'], 0, ',', '.') ?></td>
         <td class="r num"><?= e(money($r['balance'])) ?></td>
-        <td><button form="<?= $fid ?>" class="btn btn-ghost btn-sm" type="submit" data-no-lock>Simpan</button></td>
+        <td class="r nowrap"><?= $rowActions($fid) ?></td>
       </tr>
     <?php endforeach; ?>
     </tbody></table></div>
@@ -274,8 +287,9 @@ foreach ($rows as $r) {
   <p class="mb-0">Kolom “Kategori Biaya” di Excel berupa teks bebas. Tabel ini memetakan setiap teks mentah ke <b>kategori</b> dan <b>proyek</b>. Mengubah pemetaan langsung memperbarui semua transaksi dengan teks mentah tersebut dan tercatat di audit log.</p>
 </section>
 <section class="card card-flush">
+  <?= $searchBar('Cari teks Excel, kategori, atau proyek…') ?>
   <div class="table-wrap"><table class="tbl">
-    <thead><tr><th>Teks Excel</th><th class="r">Transaksi</th><th>Kategori</th><th>Proyek</th><th></th></tr></thead>
+    <thead><tr><th>Teks Excel</th><th class="r">Transaksi</th><th>Kategori</th><th>Proyek</th><th class="r">Aksi</th></tr></thead>
     <tbody>
     <?php foreach ($rows as $r): $fid = 'mm' . (int) $r['id']; ?>
       <tr>
@@ -287,7 +301,7 @@ foreach ($rows as $r) {
         <td><select form="<?= $fid ?>" class="input" name="project_id" aria-label="Proyek" style="min-width:190px"><option value="">—</option>
           <?php foreach ($projects as $p): ?><option value="<?= (int) $p['id'] ?>" <?= (int) $r['project_id'] === (int) $p['id'] ? 'selected' : '' ?>><?= e($p['name']) ?></option><?php endforeach; ?>
         </select></td>
-        <td><button form="<?= $fid ?>" class="btn btn-ghost btn-sm" type="submit" data-no-lock>Simpan</button></td>
+        <td class="r nowrap"><?= $rowActions($fid) ?></td>
       </tr>
     <?php endforeach; ?>
     </tbody></table></div>

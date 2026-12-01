@@ -27,15 +27,29 @@ $stPill = static function (array $r) use ($loan): string {
   <div class="card stat"><div class="k">Terlambat</div><div class="v num <?= (int) $tot['late_n'] > 0 ? 'neg' : '' ?>"><?= e(money($tot['late_amt'])) ?></div><div class="d"><?= (int) $tot['late_n'] ?> hutang melewati jatuh tempo</div></div>
   <?php endif; ?>
 </div>
-<div class="card card-flush">
+<?php $groups = group_by_month($rows, $loan ? 'debt_date' : 'due_date'); ?>
 <?php if (!$rows): ?>
-  <div class="empty"><svg class="i"><use href="#i-file"/></svg><p>Belum ada <?= e(mb_strtolower(\App\Services\DebtService::CATEGORIES[$f['category']] ?? 'hutang')) ?> yang cocok dengan filter.</p></div>
+  <div class="card card-flush"><div class="empty"><svg class="i"><use href="#i-file"/></svg><p>Belum ada <?= e(mb_strtolower(\App\Services\DebtService::CATEGORIES[$f['category']] ?? 'hutang')) ?> yang cocok dengan filter.</p></div></div>
 <?php else: ?>
-  <div class="table-wrap">
-    <table class="tbl stack debts">
-      <thead><tr><th><?= $loan ? 'Lama pinjaman' : 'Jatuh tempo' ?></th><th><?= $loan ? 'Direksi' : 'Supplier' ?> / keterangan</th><th class="c-acc"><?= $accLbl ?></th><th class="r">Nominal</th><th class="r c-paid">Dibayar</th><th class="r">Sisa</th><th>Status</th><th class="c-link">Terhubung</th><th class="c-act"></th></tr></thead>
-      <tbody>
-      <?php foreach ($rows as $r): $href = url('/debts/' . (int) $r['id']); ?>
+  <?= \App\Core\View::partial('partials/ym_filter', ['groups' => $groups]) ?>
+  <?php foreach ($groups as $ym => $grp):
+      $sA = $sP = $sO = '0.00'; $lateN = 0; $lateA = '0.00';
+      foreach ($grp as $x) {
+          if ($x['voided_at'] !== null) { continue; }
+          $sA = bcadd($sA, (string) $x['amount'], 2);
+          $sP = bcadd($sP, (string) $x['paid'], 2);
+          $rem = bccomp((string) $x['remaining'], '0', 2) > 0 ? (string) $x['remaining'] : '0.00';
+          $sO = bcadd($sO, $rem, 2);
+          if (!$loan && $x['due'] && $x['due']['status'] === 'late' && bccomp($rem, '0', 2) > 0) { $lateN++; $lateA = bcadd($lateA, $rem, 2); }
+      }
+  ?>
+  <section class="card card-flush m-sec" id="m-<?= e($ym ?: 'none') ?>">
+    <div class="card-head"><h2><?= e(month_label((string) $ym)) ?></h2><span class="muted m-meta"><?= $loan ? 'tanggal setoran' : 'jatuh tempo' ?> · <?= count($grp) ?> hutang</span></div>
+    <div class="table-wrap">
+      <table class="tbl stack debts m-tbl">
+        <thead><tr><th><?= $loan ? 'Lama pinjaman' : 'Jatuh tempo' ?></th><th><?= $loan ? 'Direksi' : 'Supplier' ?> / keterangan</th><th class="c-acc"><?= $accLbl ?></th><th class="r">Nominal</th><th class="r c-paid">Dibayar</th><th class="r">Sisa</th><th>Status</th><th class="c-link">Terhubung</th><th class="c-act"></th></tr></thead>
+        <tbody>
+        <?php foreach ($grp as $r): $href = url('/debts/' . (int) $r['id']); ?>
         <tr class="<?= $r['voided_at'] !== null ? 'voided' : '' ?>" data-href="<?= e($href) ?>">
           <?php if ($loan): ?>
           <td data-label="Lama pinjaman" class="nowrap"><?php if ($r['loan_days'] !== null): ?><b><?= (int) $r['loan_days'] ?> hari</b><?php elseif ($r['debt_date']): ?><span class="muted">Tgl. pelunasan tidak diketahui</span><?php else: ?><span class="muted">Tgl. setoran belum diisi</span><?php endif; ?>
@@ -54,23 +68,23 @@ $stPill = static function (array $r) use ($loan): string {
           <td class="nowrap no-print c-act"><?php if ($isAdmin && $r['voided_at'] === null && bccomp($r['remaining'], '0', 2) > 0): ?><a class="btn btn-sm" href="<?= e(url('/transactions/new?ref=debt:' . (int) $r['id'])) ?>" title="Catat pembayaran lewat menu Transaksi (Mutasi Keluar)">Bayar</a> <?php endif; ?><a class="btn btn-ghost btn-sm" href="<?= e($href) ?>">Detail</a></td>
         </tr>
       <?php endforeach; ?>
-      </tbody>
-    </table>
-  </div>
-  <?php if ($res['pages'] > 1): $page = $res['page']; $pages = $res['pages']; ?>
-  <div class="pager no-print">
-    <span class="muted">Halaman <?= (int) $page ?> dari <?= (int) $pages ?></span>
-    <div class="pages">
-      <?php if ($page > 1): ?><a href="<?= e($link(['page' => $page - 1])) ?>">‹</a><?php endif; ?>
-      <?php for ($p = max(1, $page - 2); $p <= min($pages, $page + 2); $p++): ?>
-        <?php if ($p === $page): ?><span class="pg cur"><?= $p ?></span><?php else: ?><a href="<?= e($link(['page' => $p])) ?>"><?= $p ?></a><?php endif; ?>
-      <?php endfor; ?>
-      <?php if ($page < $pages): ?><a href="<?= e($link(['page' => $page + 1])) ?>">›</a><?php endif; ?>
+        </tbody>
+        <tfoot class="m-sum"><tr>
+          <td class="blank"></td>
+          <th scope="row">Total <?= e(month_label((string) $ym)) ?><?php if ($lateN): ?><div class="sub neg">terlambat <?= (int) $lateN ?> hutang · <?= e(money($lateA)) ?></div><?php endif; ?></th>
+          <td class="blank c-acc"></td>
+          <td data-label="Nominal" class="r num"><b><?= e(money($sA, false)) ?></b></td>
+          <td data-label="Dibayar" class="r num c-paid"><b><?= e(money($sP, false)) ?></b></td>
+          <td data-label="Sisa" class="r num <?= bccomp($sO, '0', 2) > 0 ? 'neg' : '' ?>"><b><?= e(money($sO, false)) ?></b></td>
+          <td class="blank"></td>
+          <td class="blank c-link"></td>
+          <td class="blank c-act"></td>
+        </tr></tfoot>
+      </table>
     </div>
-  </div>
-  <?php endif; ?>
+  </section>
+  <?php endforeach; ?>
 <?php endif; ?>
-</div>
 <?php if ($loan): ?>
 <p class="help">Lama pinjaman = jumlah hari sejak tanggal setoran sampai hari ini (setoran 1 Nov, dibuka 4 Nov = 3 hari) dan bertambah otomatis setiap hari; bila sudah lunas, berhenti di tanggal pelunasan. Rekening penerima = rekening perusahaan yang menerima setoran direksi (hanya informasi). Sisa = nominal − total pembayaran yang dicatat lewat menu Transaksi (Mutasi Keluar). Hutang tidak memengaruhi saldo, laporan, atau proyeksi.</p>
 <?php else: ?>

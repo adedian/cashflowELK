@@ -63,6 +63,22 @@ function fmt_date(?string $date, string $format = 'd/m/Y'): string
     return $ts ? date($format, $ts) : '-';
 }
 
+/** Kelompokkan baris per bulan (kunci YYYY-MM dari kolom tanggal; tanpa tanggal = kunci ''). Urutan kemunculan dipertahankan. */
+function group_by_month(array $rows, string $field): array
+{
+    $g = [];
+    foreach ($rows as $r) {
+        $d = (string) ($r[$field] ?? '');
+        $g[preg_match('/^\d{4}-\d{2}/', $d) ? substr($d, 0, 7) : ''][] = $r;
+    }
+    return $g;
+}
+
+function month_label(string $ym): string
+{
+    return $ym === '' ? 'Tanpa tanggal' : month_name((int) substr($ym, 5, 2)) . ' ' . substr($ym, 0, 4);
+}
+
 function month_name(int $m): string
 {
     static $n = [1 => 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];

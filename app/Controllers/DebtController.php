@@ -64,7 +64,7 @@ final class DebtController extends Controller
     {
         $f = $this->filters();
         $page = max(1, $this->req->int('page', 1));
-        $res = DebtService::search($f, $page);
+        $res = DebtService::search($f, $page, null, true);   // tampilan per bulan: semua baris, dikelompokkan di view
         $base = $f;
         $data = ['proofs' => \App\Services\TxLinkService::debtProofs($res['rows']), 'f' => $f, 'res' => $res, 'base' => $base, 'isAdmin' => $this->isAdmin(), 'today' => ReminderService::today()];
         if ($this->req->str('partial') === '1') {
@@ -79,7 +79,7 @@ final class DebtController extends Controller
             $tabs[] = ['href' => url('/debts?category=' . $k), 'label' => $label, 'active' => $k === $cat];
         }
         $subtitle = ['usaha' => 'Kewajiban kepada supplier/vendor (tidak memengaruhi saldo kas)', 'direksi' => 'Hutang kepada direksi (tidak memengaruhi saldo kas)', 'lain' => 'Hutang di luar usaha & direksi (tidak memengaruhi saldo kas)'][$cat];
-        Page::set(['title' => 'Hutang', 'subtitle' => $subtitle, 'actions' => $actions, 'tabs' => $tabs, 'scripts' => ['debts.js']]);
+        Page::set(['title' => 'Hutang', 'subtitle' => $subtitle, 'actions' => $actions, 'tabs' => $tabs, 'scripts' => ['ym-filter.js', 'debts.js']]);
         return $this->view('debts/index', $data);
     }
 

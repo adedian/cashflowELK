@@ -29,7 +29,7 @@
         var q = res.getAttribute('data-query') || '';
         fetch(H.url('/debts') + '?' + q + (q ? '&' : '') + 'partial=1', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
           .then(function (r) { return r.ok ? r.text() : null; })
-          .then(function (html) { if (html !== null) { res.innerHTML = html; H.toast('Daftar hutang diperbarui.', 'info', 2500); } })
+          .then(function (html) { if (html !== null) { res.innerHTML = html; if (window.ELKYm) window.ELKYm.apply(); H.toast('Daftar hutang diperbarui.', 'info', 2500); } })
           .catch(function () { /* coba lagi pada perubahan berikutnya */ });
       } else if (document.getElementById('debtDetail')) {
         H.toast('Data hutang ini baru saja diubah. Muat ulang halaman untuk melihat versi terbaru.', 'info', 6000);
