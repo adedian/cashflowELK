@@ -121,7 +121,9 @@ final class InvoiceController extends Controller
              WHERE p.invoice_id = ? ORDER BY p.pay_date, p.id',
             [(int) $r['id']]
         );
-        Page::set(['title' => 'Detail piutang', 'subtitle' => $r['customer'], 'tabs' => [['href' => url('/invoices?kind=' . $r['kind']), 'label' => '‹ ' . self::KINDS[$r['kind']], 'active' => false]]]);
+        $actions = '<a class="btn btn-light" href="' . e(url('/invoices?kind=' . $r['kind'])) . '">Kembali</a>'
+            . ($this->isAdmin() ? '<a class="btn btn-orange" href="' . e(url('/invoices/new?kind=' . $r['kind'])) . '"><svg class="i i-sm"><use href="#i-plus"/></svg> Tambah ' . ($r['kind'] === 'lampu' ? 'piutang lampu' : 'invoice') . '</a>' : '');
+        Page::set(['title' => 'Detail piutang', 'subtitle' => $r['customer'], 'actions' => $actions, 'tabs' => [['href' => url('/invoices?kind=' . $r['kind']), 'label' => '‹ ' . self::KINDS[$r['kind']], 'active' => false]]]);
         return $this->view('invoices/show', ['r' => $r, 'link' => $link, 'fc' => $fc, 'cand' => $cand, 'pays' => $pays, 'proof' => $r['kind'] === 'proyek' ? (TxLinkService::bankProofs([$r])[(int) $r['id']] ?? null) : null, 'isAdmin' => $this->isAdmin(), 'today' => ReminderService::today()]);
     }
 

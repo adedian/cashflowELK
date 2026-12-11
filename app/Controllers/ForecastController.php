@@ -142,7 +142,9 @@ final class ForecastController extends Controller
         $sum = ForecastService::summary($item, $realized);
         $decisions = Db::all("SELECT a.created_at, a.username, a.action, a.summary, a.after_json FROM audit_logs a WHERE a.entity = 'forecast' AND a.entity_id = ? AND a.action IN ('forecast_close','forecast_keep','forecast_reopen') ORDER BY a.id DESC LIMIT 20", [(string) $item['id']]);
         $closer = $item['closed_by'] ? Db::val('SELECT full_name FROM users WHERE id = ?', [(int) $item['closed_by']]) : null;
-        Page::set(['title' => 'Detail item proyeksi', 'subtitle' => $item['direction'] === 'in' ? 'Rencana penerimaan' : 'Rencana pengeluaran / tagihan']);
+        $actions = '<a class="btn btn-light" href="' . e(url('/forecast')) . '">Kembali</a>'
+            . ($this->isAdmin() ? '<a class="btn btn-orange" href="' . e(url('/forecast/new')) . '"><svg class="i i-sm"><use href="#i-plus"/></svg> Tambah item</a>' : '');
+        Page::set(['title' => 'Detail item proyeksi', 'subtitle' => $item['direction'] === 'in' ? 'Rencana penerimaan' : 'Rencana pengeluaran / tagihan', 'actions' => $actions]);
         return $this->view('forecast/show', ['it' => $item, 'due' => $due, 'payer' => $payer, 'isAdmin' => $this->isAdmin(), 'link' => $link, 'cand' => $cand,
             'reals' => $reals, 'realized' => $realized, 'blockReal' => $src['block'] ?? null, 'sum' => $sum, 'decisions' => $decisions, 'closer' => $closer]);
     }

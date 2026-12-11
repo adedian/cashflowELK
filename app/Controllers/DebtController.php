@@ -95,7 +95,9 @@ final class DebtController extends Controller
         $cand = ($this->isAdmin() && !$fc && $d['voided_at'] === null)
             ? \App\Core\Db::all("SELECT f.id, f.description, f.expected_date, f.amount FROM forecast_items f WHERE f.direction = 'out' AND f.is_active = 1 AND f.paid_at IS NULL AND f.id NOT IN (SELECT forecast_item_id FROM debts WHERE forecast_item_id IS NOT NULL) AND f.id NOT IN (SELECT forecast_item_id FROM invoices WHERE forecast_item_id IS NOT NULL) ORDER BY (f.expected_date IS NULL), f.expected_date, f.id LIMIT 200")
             : [];
-        Page::set(['title' => 'Detail hutang', 'subtitle' => $d['supplier'], 'tabs' => [['href' => url('/debts?category=' . $d['category']), 'label' => '‹ ' . (DebtService::CATEGORIES[$d['category']] ?? 'Hutang'), 'active' => false]], 'scripts' => ['debts.js']]);
+        $actions = '<a class="btn btn-light" href="' . e(url('/debts?category=' . $d['category'])) . '">Kembali</a>'
+            . ($this->isAdmin() ? '<a class="btn btn-orange" href="' . e(url('/debts/new?category=' . $d['category'])) . '"><svg class="i i-sm"><use href="#i-plus"/></svg> Tambah hutang</a>' : '');
+        Page::set(['title' => 'Detail hutang', 'subtitle' => $d['supplier'], 'actions' => $actions, 'tabs' => [['href' => url('/debts?category=' . $d['category']), 'label' => '‹ ' . (DebtService::CATEGORIES[$d['category']] ?? 'Hutang'), 'active' => false]], 'scripts' => ['debts.js']]);
         return $this->view('debts/show', ['d' => $d, 'pays' => DebtService::payments((int) $d['id']), 'fc' => $fc, 'link' => $link, 'cand' => $cand, 'isAdmin' => $this->isAdmin(), 'errors' => [], 'in' => []]);
     }
 
