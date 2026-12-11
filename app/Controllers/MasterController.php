@@ -33,7 +33,8 @@ final class MasterController extends Controller
         } elseif ($tab === 'projects') {
             $data['rows'] = Db::all('SELECT p.*, (SELECT COUNT(DISTINCT t.id) FROM transactions t LEFT JOIN transaction_items i ON i.transaction_id = t.id WHERE t.voided_at IS NULL AND (t.project_id = p.id OR i.project_id = p.id)) AS n FROM projects p ORDER BY p.name');
         } elseif ($tab === 'accounts') {
-            $data['rows'] = Db::all('SELECT a.*, (SELECT COUNT(*) FROM transactions t WHERE t.account_id = a.id) AS n FROM accounts a ORDER BY a.name, a.id');   // abjad A–Z
+            $data['rows'] = Db::all('SELECT a.*, (SELECT COUNT(*) FROM transactions t WHERE t.account_id = a.id) AS n, pt.name AS party_name FROM accounts a LEFT JOIN parties pt ON pt.id = a.party_id ORDER BY a.name, a.id');   // abjad A–Z
+            $data['partyOpts'] = Db::all('SELECT id, name FROM parties WHERE is_active = 1 ORDER BY name');   // pilihan "Pihak terkait" (mutasi lawan otomatis)
             $editId = $this->req->int('edit', 0);
             $data['edit'] = null;
             foreach ($data['rows'] as $r) {
@@ -190,7 +191,19 @@ final class MasterController extends Controller
         $hint = $no !== null ? substr($no, -4) : (preg_replace('/\D/', '', $this->name('acct_hint', 8)) ?: null);
         $show = $this->req->bool('show_on_dashboard') ? 1 : 0;
         $vsee = $this->req->bool('viewer_can_see_no') ? 1 : 0;
-        $info = ['bank_name' => $bank, 'account_holder' => $holder, 'account_no' => $no, 'show_on_dashboard' => $show, 'viewer_can_see_no' => $vsee];
+        // Pihak terkait: mutasi dengan Pihak ini otomatis menghasilkan mutasi lawan di rekening ini (MirrorService). Satu Pihak = satu rekening.
+        $partyId = $this->req->int('party_id', 0);
+        if ($partyId > 0) {
+            if (!Db::val('SELECT id FROM parties WHERE id = ? AND is_active = 1', [$partyId])) {
+                $this->flash('error', 'Pihak terkait tidak valid.');
+                return $this->back($retry);
+            }
+            if ($other = Db::one('SELECT name FROM accounts WHERE party_id = ? AND id <> ? LIMIT 1', [$partyId, (int) $id])) {
+                $this->flash('error', 'Pihak itu sudah dipakai rekening ' . $other['name'] . '. Satu Pihak hanya boleh mewakili satu rekening.');
+                return $this->back($retry);
+            }
+        }
+        $info = ['bank_name' => $bank, 'account_holder' => $holder, 'account_no' => $no, 'show_on_dashboard' => $show, 'viewer_can_see_no' => $vsee, 'party_id' => $partyId > 0 ? $partyId : null];
         Db::tx(function () use ($id, $name, $limit, $hint, $sort, $info) {
             if ($id === '') {
                 $code = strtoupper(preg_replace('/[^A-Za-z0-9-]/', '', $this->name('code', 20)));
@@ -299,6 +312,34 @@ final class MasterController extends Controller
             Version::bump('master');
         });
         return $this->ok(['name' => $name, 'created' => true]);
+    }
+
+    /**
+     * Tambah cepat Kategori dari dropdown formulir Transaksi (JSON). Isian: name, dir (in|out; menentukan jenis awal: masuk → Pendapatan, keluar → Biaya;
+     * dapat diubah di Master Data → Kategori). Nama yang sudah ada dikembalikan apa adanya (tidak ganda); yang nonaktif ditolak dengan petunjuk.
+     */
+    public function createCategoryApi(): Response
+    {
+        $name = preg_replace('/\s+/', ' ', $this->name('name', 120));
+        if ($name === '') {
+            return $this->fail('Nama kategori wajib diisi (maks. 120 karakter).');
+        }
+        $ex = Db::one('SELECT id, name, kind, is_active FROM categories WHERE name = ?', [$name]);
+        if ($ex) {
+            if (!(int) $ex['is_active']) {
+                return $this->fail('Kategori “' . $ex['name'] . '” sudah ada tetapi nonaktif. Aktifkan di Master Data → Kategori.');
+            }
+            return $this->ok(['value' => (string) (int) $ex['id'], 'name' => $ex['name'], 'kind' => $ex['kind'], 'kind_label' => Lookup::KIND_LABEL[$ex['kind']] ?? $ex['kind'], 'created' => false]);
+        }
+        $kind = $this->req->str('dir') === 'in' ? 'pendapatan' : 'biaya';
+        $id = 0;
+        Db::tx(function () use ($name, $kind, &$id) {
+            $id = (int) Db::insert('categories', ['name' => $name, 'kind' => $kind]);
+            Audit::log('category_create', 'category', (string) $id, "Tambah kategori $name ($kind) (dari formulir Transaksi)", null, ['name' => $name, 'kind' => $kind]);
+            Version::bump('master');
+            Version::bump('transactions');
+        });
+        return $this->ok(['value' => (string) $id, 'name' => $name, 'kind' => $kind, 'kind_label' => Lookup::KIND_LABEL[$kind] ?? $kind, 'created' => true]);
     }
 
     /**
@@ -673,6 +714,7 @@ final class MasterController extends Controller
         $use = self::usageText([
             'transaksi' => (int) Db::val('SELECT COUNT(*) FROM transactions WHERE counterparty = ?', [$old['name']]),
             'piutang' => (int) Db::val('SELECT COUNT(*) FROM invoices WHERE customer = ?', [$old['name']]),
+            'rekening internal' => (int) Db::val('SELECT COUNT(*) FROM accounts WHERE party_id = ?', [(int) $id]),
         ]);
         if ($use !== '') {
             $this->flash('error', 'Customer ' . $old['name'] . ' masih dipakai (' . $use . ') sehingga tidak dapat dihapus. Nonaktifkan lewat Edit (hilangkan centang Aktif) bila tidak dipakai lagi.');

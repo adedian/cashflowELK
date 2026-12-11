@@ -1,5 +1,5 @@
 <?php
-/** @var array $t @var array $lines @var array $itemRows @var array $hist @var bool $isAdmin @var array $related @var ?array $fcDecision */
+/** @var ?array $mirrorSrc @var ?array $mirrorOut @var array $t @var array $lines @var array $itemRows @var array $hist @var bool $isAdmin @var array $related @var ?array $fcDecision */
 $inn = bccomp((string) $t['debit'], '0', 2) !== 0;
 $amount = $inn ? $t['debit'] : $t['credit'];
 $void = $t['voided_at'] !== null;
@@ -17,6 +17,11 @@ $void = $t['voided_at'] !== null;
       </div>
       <?php if ($void): ?><span class="pill pill-gray">Dibatalkan</span><?php endif; ?>
     </div>
+    <?php if (!empty($mirrorSrc)): ?>
+      <div class="alert alert-info mb-2">Mutasi ini <b>tercatat otomatis</b> dari mutasi <a href="<?= e(url('/transactions/' . (int) $mirrorSrc['id'])) ?>"><?= e($mirrorSrc['voucher_code'] ?: '#' . $mirrorSrc['id']) ?></a> di <?= e($mirrorSrc['account_name']) ?> (bukan pendapatan / biaya). Tidak dapat diubah atau dibatalkan sendiri; ubah atau batalkan mutasi asalnya, mutasi ini ikut berubah.</div>
+    <?php elseif (!empty($mirrorOut)): ?>
+      <div class="alert alert-info mb-2">Pihak mutasi ini adalah rekening internal, sehingga mutasi lawannya <?= $mirrorOut['voided_at'] === null ? 'tercatat otomatis' : '(dibatalkan)' ?> di <b><?= e($mirrorOut['account_name']) ?></b>: <a href="<?= e(url('/transactions/' . (int) $mirrorOut['id'])) ?>"><?= e($mirrorOut['voucher_code'] ?: '#' . $mirrorOut['id']) ?></a>. Perubahan atau pembatalan mutasi ini ikut diterapkan di sana.</div>
+    <?php endif; ?>
     <?php if ($void): ?>
       <div class="alert alert-warn mb-2">Dibatalkan <?= e(fmt_date($t['voided_at'], 'd/m/Y H:i')) ?> oleh <?= e($t['voided_name'] ?? '-') ?>. Alasan: <?= e($t['void_reason'] ?? '-') ?>. Transaksi ini tidak dihitung dalam saldo.</div>
     <?php endif; ?>
@@ -65,7 +70,7 @@ $void = $t['voided_at'] !== null;
       <dt>Terakhir diubah</dt><dd><?= e(fmt_date($t['updated_at'], 'd/m/Y H:i')) ?> <?= $t['updated_name'] ? 'oleh ' . e($t['updated_name']) : '' ?></dd>
     </dl>
 
-    <?php if ($isAdmin): ?>
+    <?php if ($isAdmin && empty($mirrorSrc)): ?>
     <div class="mt-3" style="display:flex;gap:10px;flex-wrap:wrap">
       <?php if (!$void): ?>
         <form method="post" action="<?= e(url('/transactions/' . (int) $t['id'] . '/void')) ?>" data-confirm="Batalkan transaksi ini? Transaksi tidak lagi dihitung dalam saldo, tetapi riwayatnya tetap tersimpan dan dapat dipulihkan." data-confirm-title="Batalkan transaksi" data-confirm-ok="Ya, batalkan" data-reason="required">

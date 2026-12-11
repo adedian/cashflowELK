@@ -36,7 +36,7 @@ $renderLine = static function (array $r, bool $first, string $auto) use ($catHtm
     $projs = $pid > 0 ? str_replace('value="' . $pid . '">', 'value="' . $pid . '" selected>', $projHtml) : $projHtml;
     return '<div class="line-row">'
         . '<input class="input line-desc" name="line_desc[]"' . $idD . ' maxlength="500" value="' . e((string) ($r['description'] ?? '')) . '" placeholder="Uraian" aria-label="Uraian"' . ($first ? $auto : '') . '>'
-        . '<select class="input line-cat" name="line_cat[]" aria-label="Kategori" data-combo-placeholder="Kategori…"><option value="">— belum dikategorikan —</option>' . $cats . '</select>'
+        . '<select class="input line-cat" name="line_cat[]" aria-label="Kategori" data-combo-placeholder="Kategori…" data-combo-create="/api/categories" data-combo-create-with="dir=input[name=direction]:checked"><option value="">— belum dikategorikan —</option>' . $cats . '</select>'
         . '<select class="input line-proj" name="line_proj[]" aria-label="Proyek" data-combo-placeholder="Proyek…"><option value="">— tanpa proyek —</option>' . $projs . '</select>'
         . '<input class="input num line-amt" name="line_amount[]"' . $idA . ' type="text" inputmode="decimal" value="' . e((string) ($r['amount'] ?? '')) . '" placeholder="Jumlah (Rp)" aria-label="Jumlah (Rp)" autocomplete="off"' . ($first ? $auto : '') . '>'
         . '<button type="button" class="btn btn-ghost btn-sm btn-icon line-del" data-line-del title="Hapus baris" aria-label="Hapus baris"><svg class="i i-sm" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>'
@@ -78,7 +78,8 @@ $renderLine = static function (array $r, bool $first, string $auto) use ($catHtm
       </div>
       <div class="field">
         <label for="voucher_code">Kode bukti</label>
-        <input class="input" id="voucher_code" name="voucher_code" maxlength="30" value="<?= e($v('voucher_code')) ?>" placeholder="mis. BK 10/01"><?= $fe('voucher_code') ?>
+        <input class="input" id="voucher_code" name="voucher_code" maxlength="30" value="<?= e($v('voucher_code')) ?>" placeholder="otomatis, mis. BK 26/12/001"<?= !$id ? ' data-autocode="1"' : '' ?> autocomplete="off"><?= $fe('voucher_code') ?>
+        <?php if (!$id): ?><span class="help">Terisi otomatis melanjutkan nomor yang sudah ada (menurut rekening, tanggal, dan jenis). Boleh diubah; bila dikosongkan, nomor otomatis diberikan saat disimpan.</span><?php endif; ?>
       </div>
       <div class="field">
         <label for="counterparty">Pihak (penerima/pembayar)</label>
@@ -88,6 +89,7 @@ $renderLine = static function (array $r, bool $first, string $auto) use ($catHtm
           <?php if ($curParty !== '' && !in_array(mb_strtolower($curParty), array_map('mb_strtolower', $partyNames), true)): ?><option value="<?= e($curParty) ?>" selected><?= e($curParty) ?> (belum di master)</option><?php endif; ?>
           <?php foreach ($partyNames as $pn): ?><option value="<?= e($pn) ?>" <?= mb_strtolower($pn) === mb_strtolower($curParty) ? 'selected' : '' ?>><?= e($pn) ?></option><?php endforeach; ?>
         </select><?= $fe('counterparty') ?>
+        <div class="alert alert-info mt-1" id="mirrorHint" role="status" aria-live="polite" hidden data-map="<?= e(json_encode($mirrorMap ?? [], JSON_UNESCAPED_UNICODE | JSON_FORCE_OBJECT)) ?>" style="margin-bottom:0"></div>
         <span class="help">Tidak ada di daftar? Ketik namanya lalu pilih “Tambah”. Daftar dikelola di <a href="<?= e(url('/master?tab=parties')) ?>">Master Data → Customer</a>.</span>
       </div>
       <div class="field full">

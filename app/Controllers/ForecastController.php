@@ -8,6 +8,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Page;
 use App\Core\Response;
+use App\Models\Lookup;
 use App\Services\Audit;
 use App\Services\Filters;
 use App\Services\LedgerService;
@@ -235,7 +236,10 @@ final class ForecastController extends Controller
     private function form(array $t, array $errors, ?int $id, int $status = 200): Response
     {
         Page::set(['title' => $id ? 'Ubah item proyeksi' : 'Tambah item proyeksi', 'subtitle' => 'Tidak memengaruhi saldo aktual']);
-        $r = $this->view('forecast/form', ['t' => $t, 'errors' => $errors, 'id' => $id, 'locked' => $id ? (bool) LinkService::info([$id]) : false]);
+        $own = array_map(static fn($a) => (string) $a['name'], Lookup::accounts());
+        $cp = array_values(array_unique(array_map(static fn($c) => (string) $c['label'], Lookup::counterpartyAccounts())));
+        $r = $this->view('forecast/form', ['t' => $t, 'errors' => $errors, 'id' => $id, 'locked' => $id ? (bool) LinkService::info([$id]) : false,
+            'ownAccounts' => $own, 'partyAccounts' => array_values(array_diff($cp, $own))]);
         $r->status = $status;
         return $r;
     }

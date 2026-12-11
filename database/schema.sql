@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   name            VARCHAR(120) NOT NULL,
   bank_name       VARCHAR(80)  NULL,
   account_holder  VARCHAR(120) NULL,
+  party_id        INT UNSIGNED NULL COMMENT 'Pihak (parties.id) yang mewakili rekening ini: mutasi ke/dari pihak ini otomatis tercatat di rekening ini (MirrorService)',
   account_no      VARCHAR(30)  NULL COMMENT 'nomor rekening lengkap (hanya digit); tampil sesuai hak akses',
   kind            ENUM('bank','facility') NOT NULL DEFAULT 'bank',
   balance_mode    ENUM('asset','liability') NOT NULL DEFAULT 'asset',
@@ -438,6 +439,12 @@ CREATE TABLE IF NOT EXISTS app_settings (
   k          VARCHAR(60) NOT NULL,
   v          VARCHAR(500) NOT NULL DEFAULT '',
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (k)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS number_seq (
+  k VARCHAR(40) NOT NULL,
+  n INT UNSIGNED NOT NULL DEFAULT 0,
   PRIMARY KEY (k)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

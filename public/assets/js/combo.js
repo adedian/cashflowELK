@@ -103,7 +103,8 @@
       } else if (e.key === 'Escape') { if (!ui.list.hidden) { e.preventDefault(); close(); onPick(null, true); } }
       else if (e.key === 'Tab') { if (!ui.list.hidden) { close(); onPick(null, true); } }
     });
-    document.addEventListener('mousedown', function (e) { if (!ui.wrap.contains(e.target) && !ui.list.hidden) { close(); onPick(null, true); } });
+    // target yang sudah dilepas dari DOM (isi daftar diganti saat diklik, mis. pesan galat Tambah) bukan klik di luar
+    document.addEventListener('mousedown', function (e) { if (!ui.wrap.contains(e.target) && document.documentElement.contains(e.target) && !ui.list.hidden) { close(); onPick(null, true); } });
     ui.list.addEventListener('mousedown', function (e) { e.preventDefault(); });   // jaga fokus input
     return { open: open, close: close, setActive: setActive };
   }
@@ -182,13 +183,22 @@
       var pf = sel.getAttribute('data-combo-create-party');   // id kolom Pihak yang ikut dikirim (rekening baru jadi milik pihak itu)
       var pel = pf ? document.getElementById(pf) : null;
       if (pel && pel.value) body.append('party', pel.value);
+      // data-combo-create-with="param=selector,param2=selector": isian lain ikut dikirim (nilai elemen / radio terpilih)
+      (sel.getAttribute('data-combo-create-with') || '').split(',').forEach(function (pair) {
+        var p = pair.split('='); if (p.length < 2) return;
+        var src = document.querySelector(p.slice(1).join('=').trim());
+        if (src && src.value != null) body.set(p[0].trim(), src.value);
+      });
       window.ELK.api(createUrl, { method: 'POST', form: body }).then(function (j) {
         if (!j || !j.ok) { ui.list.textContent = ''; ui.list.appendChild(el('li', 'combo-empty combo-error', (j && j.error) || 'Gagal menambahkan.')); return; }
-        var exists = false;
-        Array.prototype.forEach.call(sel.options, function (o) { if (o.value.toLowerCase() === j.name.toLowerCase()) { exists = true; j.name = o.value; } });
-        if (!exists) { var no = new Option(j.name, j.name); if (j.party) no.setAttribute('data-party', j.party); sel.appendChild(no); }
-        if (j.created && window.ELK.toast) window.ELK.toast('“' + j.name + '” ditambahkan ke master.', 'success', 2500);
-        choose(j.name);
+        // j.name = teks tampilan; j.value = nilai opsi bila berbeda (mis. id kategori); selain itu nilai = nama
+        var val = j.value != null ? String(j.value) : j.name, opt = null;
+        Array.prototype.forEach.call(sel.options, function (o) { if (!opt && o.value !== '' && o.value.toLowerCase() === val.toLowerCase()) opt = o; });
+        if (!opt) { opt = new Option(j.name, val); sel.appendChild(opt); }
+        if (j.party) opt.setAttribute('data-party', j.party);
+        if (j.created && window.ELK.toast) window.ELK.toast('“' + j.name + '” ditambahkan ke master' + (j.kind_label ? ' (jenis: ' + j.kind_label + ' — ubah di Master Data → Kategori bila perlu)' : '') + '.', 'success', j.kind_label ? 5000 : 2500);
+        sel.dispatchEvent(new CustomEvent('combo:created', { bubbles: true, detail: { value: val, name: j.name, created: !!j.created, data: j } }));
+        choose(opt.value);
       }).catch(function () { ui.list.textContent = ''; ui.list.appendChild(el('li', 'combo-empty combo-error', 'Koneksi terputus — gagal menambahkan.')); });
     }
     var pop = popup(ui, function () { render(''); }, render, function () { sync(); });

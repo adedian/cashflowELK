@@ -107,6 +107,12 @@ $showLimit = $isEdit && ($edit['kind'] === 'facility' || $edit['credit_limit'] !
     <div class="field"><label for="ah">4 digit terakhir (bila nomor lengkap tidak diisi)</label><input class="input" id="ah" name="acct_hint" maxlength="4" inputmode="numeric" value="<?= e($val('acct_hint')) ?>"></div>
     <div class="field"><label for="abn">Nama bank</label><input class="input" id="abn" name="bank_name" maxlength="80" placeholder="mis. BCA" value="<?= e($val('bank_name')) ?>"></div>
     <div class="field"><label for="aho">Nama pemilik rekening</label><input class="input" id="aho" name="account_holder" maxlength="120" value="<?= e($val('account_holder')) ?>"></div>
+    <div class="field"><label for="apt">Pihak terkait (mutasi lawan otomatis)</label>
+      <select class="input" id="apt" name="party_id" data-combo data-combo-placeholder="Ketik untuk mencari pihak…">
+        <option value="">— tidak ada —</option>
+        <?php $curPt = (int) ($isEdit ? ($edit['party_id'] ?? 0) : 0); foreach (($partyOpts ?? []) as $po): ?><option value="<?= (int) $po['id'] ?>" <?= $curPt === (int) $po['id'] ? 'selected' : '' ?>><?= e($po['name']) ?></option><?php endforeach; ?>
+      </select>
+      <span class="help">Pihak (Customer) yang mewakili rekening ini. Bila di Mutasi Bank Pihak ini dipilih, mutasi lawannya (keluar ↔ masuk) otomatis tercatat di rekening ini.</span></div>
     <div class="field"><label for="ano">Nomor rekening</label><input class="input num" id="ano" name="account_no" maxlength="40" inputmode="numeric" autocomplete="off" value="<?= e($val('account_no')) ?>"></div>
     <?php if ($isEdit): ?>
     <div class="field"><label for="aso">Urutan</label><input class="input" id="aso" name="sort_order" inputmode="numeric" value="<?= (int) $edit['sort_order'] ?>"></div>
@@ -156,6 +162,7 @@ $showLimit = $isEdit && ($edit['kind'] === 'facility' || $edit['credit_limit'] !
         <dt>Limit</dt><dd class="num"><?= $r['credit_limit'] !== null ? e(money($r['credit_limit'])) : '<span class="muted">—</span>' ?></dd>
         <dt>Nama bank</dt><dd><?= $r['bank_name'] ? e($r['bank_name']) : '<span class="muted">—</span>' ?></dd>
         <dt>Pemilik rekening</dt><dd><?= $r['account_holder'] ? e($r['account_holder']) : '<span class="muted">—</span>' ?></dd>
+        <dt>Pihak terkait</dt><dd><?= !empty($r['party_name']) ? e($r['party_name']) . ' <span class="muted">(mutasi lawan otomatis)</span>' : '<span class="muted">—</span>' ?></dd>
         <dt>Nomor rekening</dt><dd class="num"><?= $r['account_no'] ? e($r['account_no']) : '<span class="muted">—</span>' ?></dd>
         <dt>4 digit terakhir</dt><dd class="num"><?= $r['acct_hint'] ? e($r['acct_hint']) : '<span class="muted">—</span>' ?></dd>
         <dt>Tampil di dashboard</dt><dd><?= $r['show_on_dashboard'] ? 'Ya' : 'Tidak' ?></dd>

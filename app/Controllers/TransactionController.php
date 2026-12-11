@@ -79,7 +79,7 @@ final class TransactionController extends Controller
             }
         }
         $actions = $nav . '<a class="btn btn-light" href="' . e(url('/transactions')) . '">Kembali</a>';
-        if ($this->isAdmin() && $t['voided_at'] === null) {
+        if ($this->isAdmin() && $t['voided_at'] === null && empty($t['mirror_of'])) {
             $actions .= '<a class="btn btn-orange" href="' . e(url('/transactions/' . $t['id'] . '/edit')) . '"><svg class="i i-sm"><use href="#i-edit"/></svg>Ubah</a>';
         }
         Page::set(['title' => 'Detail transaksi', 'subtitle' => ($t['voucher_code'] ?: 'Tanpa kode bukti') . ' · ' . fmt_date($t['tx_date']), 'actions' => $actions, 'scripts' => ['tx-nav.js']]);
@@ -94,7 +94,10 @@ final class TransactionController extends Controller
             $fi = Db::one('SELECT * FROM forecast_items WHERE id = ?', [(int) $related['link']['sid']]);
             $fcDecision = $fi ? ['it' => $fi, 'sum' => \App\Services\ForecastService::summary($fi), 'isAdmin' => true] : null;
         }
-        return $this->view('transactions/show', ['t' => $t, 'lines' => TransactionService::lines($t), 'itemRows' => TransactionService::itemRows((int) $t['id']), 'hist' => $hist, 'isAdmin' => $this->isAdmin(), 'related' => $related, 'fcDecision' => $fcDecision]);
+        $mirrorSrc = !empty($t['mirror_of']) ? \App\Services\MirrorService::sourceOf((int) $t['mirror_of']) : null;   // bila ini mutasi lawan otomatis: mutasi asalnya
+        $mirrorOut = empty($t['mirror_of']) ? \App\Services\MirrorService::mirrorOf((int) $t['id']) : null;          // bila ini mutasi asal: mutasi lawannya
+        return $this->view('transactions/show', ['t' => $t, 'lines' => TransactionService::lines($t), 'itemRows' => TransactionService::itemRows((int) $t['id']), 'hist' => $hist, 'isAdmin' => $this->isAdmin(), 'related' => $related, 'fcDecision' => $fcDecision,
+            'mirrorSrc' => $mirrorSrc, 'mirrorOut' => $mirrorOut]);
     }
 
     private function load(int $id): array
@@ -166,6 +169,10 @@ final class TransactionController extends Controller
     public function edit(string $id): Response
     {
         $t = $this->load((int) $id);
+        if (!empty($t['mirror_of'])) {
+            $this->flash('error', \App\Services\MirrorService::ownedMessage((int) $t['mirror_of']));
+            return $this->redirect('/transactions/' . (int) $id);
+        }
         if ($t['voided_at'] !== null) {
             $this->flash('error', 'Transaksi dibatalkan tidak dapat diubah. Pulihkan terlebih dahulu.');
             return $this->redirect('/transactions/' . (int) $id);
@@ -235,6 +242,19 @@ final class TransactionController extends Controller
         return array_key_exists('source_ref', $this->req->post) ? trim((string) $this->req->post['source_ref']) : null;
     }
 
+    /** Usulan Kode bukti berikutnya (rekening + tanggal + arah), melanjutkan nomor yang sudah ada. */
+    public function voucherNext(): Response
+    {
+        $acc = $this->req->int('account');
+        $date = \App\Services\Filters::date($this->req->str('date'));
+        $dir = $this->req->str('dir');
+        $this->releaseSession();
+        if ($acc <= 0 || $date === null || !in_array($dir, ['in', 'out'], true)) {
+            return $this->ok(['code' => '']);
+        }
+        return $this->ok(['code' => \App\Services\VoucherNoService::peek($acc, $date, $dir)]);
+    }
+
     /** Daftar pilihan No. Invoice/PO menurut jenis transaksi (JSON; hanya Super Admin). */
     public function refs(): Response
     {
@@ -273,7 +293,7 @@ final class TransactionController extends Controller
         $resp = $this->view('transactions/form', [
             't' => $t, 'errors' => $errors, 'id' => $id, 'warn' => $warn, 'lineRows' => $rows,
             'accounts' => Lookup::accounts(), 'categories' => Lookup::categories(), 'projects' => Lookup::projects(),
-            'counterpartyAccounts' => Lookup::counterpartyAccounts(),
+            'counterpartyAccounts' => Lookup::counterpartyAccounts(), 'mirrorMap' => \App\Services\MirrorService::partyMap(),
             'parties' => \App\Services\PartyService::options((string) ($t['counterparty'] ?? '')),
             'refInfo' => ($p = TxLinkService::parseRef((string) ($t['source_ref'] ?? ''))) ? TxLinkService::label($p[0], $p[1], $id) : null,
             'idem' => bin2hex(random_bytes(16)),

@@ -28,6 +28,7 @@ return [
     ['GET',  '/transactions/new',          'TransactionController@create',  'admin'],
     ['POST', '/transactions',              'TransactionController@store',   'admin'],
     ['GET',  '/api/refs',                  'TransactionController@refs',    'admin'],
+    ['GET',  '/api/voucher-next',          'TransactionController@voucherNext', 'admin'],   // usulan Kode bukti otomatis
     ['GET',  '/transactions/{id}',         'TransactionController@show',    'any'],
     ['GET',  '/transactions/{id}/edit',    'TransactionController@edit',    'admin'],
     ['POST', '/transactions/{id}',         'TransactionController@update',  'admin'],
@@ -114,7 +115,8 @@ return [
     ['POST', '/master/parties/{id}',     'MasterController@saveParty',    'admin'],
     ['POST', '/master/parties/{id}/delete', 'MasterController@deleteParty', 'admin'],
     ['POST', '/api/parties',             'MasterController@createPartyApi', 'admin'],
-    ['POST', '/api/counterparties',      'MasterController@createCounterpartyApi', 'admin'],   // tambah cepat Bank / rekening pihak dari formulir Transaksi
+    ['POST', '/api/counterparties',      'MasterController@createCounterpartyApi', 'admin'],
+    ['POST', '/api/categories',          'MasterController@createCategoryApi', 'admin'],   // kategori baru dari dropdown Kategori formulir Transaksi   // tambah cepat Bank / rekening pihak dari formulir Transaksi
     ['POST', '/master/suppliers',        'MasterController@saveSupplier', 'admin'],
     ['POST', '/master/suppliers/{id}',   'MasterController@saveSupplier', 'admin'],
     ['POST', '/master/suppliers/{id}/delete', 'MasterController@deleteSupplier', 'admin'],

@@ -171,6 +171,21 @@
       var rows = lineBox.querySelectorAll('.line-row');
       rows[rows.length - 1].querySelector('.line-desc').focus();
     });
+    // kategori baru (Tambah cepat di salah satu baris): letakkan di kelompok jenisnya dan sediakan juga di baris lain + templat baris baru
+    var placeCat = function (s, value, name, label) {   // pastikan opsi ada di s dan berada di kelompok jenisnya
+      if (!s) return;
+      var opt = Array.prototype.filter.call(s.options, function (o) { return o.value === value; })[0] || new Option(name, value);
+      var g = Array.prototype.filter.call(s.querySelectorAll('optgroup'), function (x) { return x.label === label; })[0];
+      if (!g) { g = document.createElement('optgroup'); g.label = label; s.appendChild(g); }
+      if (opt.parentNode !== g) g.appendChild(opt);
+    };
+    lineBox.addEventListener('combo:created', function (e) {
+      var src = e.target, d = e.detail;
+      if (!src || !src.classList || !src.classList.contains('line-cat') || !d || !d.data) return;
+      var label = d.data.kind_label || 'Lainnya';
+      Array.prototype.forEach.call(lineBox.querySelectorAll('.line-cat'), function (s) { placeCat(s, d.value, d.name, label); });
+      if (tpl) placeCat(tpl.content.querySelector('.line-cat'), d.value, d.name, label);
+    });
     refreshLines = refresh;
     refresh();
   }
@@ -232,6 +247,52 @@
       });
     });
   }
+  /* --- Kode bukti otomatis (formulir tambah): usulan nomor berikutnya menurut rekening + tanggal + jenis; tidak menimpa ketikan pengguna --- */
+  (function () {
+    var code = document.getElementById('voucher_code');
+    if (!code || !code.hasAttribute('data-autocode')) return;
+    var acc = document.getElementById('account_id'), dt = document.getElementById('tx_date');
+    var dirs = document.querySelectorAll('input[name="direction"]');
+    var suggested = code.value;   // nilai yang kita isi sendiri; ketikan pengguna menggantinya = berhenti menimpa
+    var seq = 0;
+    function dirVal() { var r = document.querySelector('input[name="direction"]:checked'); return r ? r.value : ''; }
+    function ask() {
+      if (code.value !== '' && code.value !== suggested) return;   // sudah diketik / dipilih pengguna
+      var d = dirVal();
+      if (!acc || !acc.value || !dt || !dt.value || !d) return;
+      var my = ++seq;
+      H.api('/api/voucher-next?account=' + encodeURIComponent(acc.value) + '&date=' + encodeURIComponent(dt.value) + '&dir=' + d).then(function (j) {
+        if (my !== seq || !j || !j.ok) return;
+        if (code.value !== '' && code.value !== suggested) return;
+        suggested = j.code || ''; code.value = suggested;
+      });
+    }
+    if (acc) acc.addEventListener('change', ask);
+    if (dt) { dt.addEventListener('change', ask); dt.addEventListener('input', ask); }
+    Array.prototype.forEach.call(dirs, function (r) { r.addEventListener('change', ask); });
+    ask();
+  })();
+  /* --- Pihak = rekening internal: beri tahu bahwa mutasi lawannya otomatis tercatat di rekening itu. --- */
+  (function () {
+    var party = document.getElementById('counterparty'), acct = document.getElementById('account_id'), box = document.getElementById('mirrorHint');
+    if (!party || !box) return;
+    var map = {}; try { map = JSON.parse(box.getAttribute('data-map') || '{}') || {}; } catch (e) { map = {}; }
+    var dirs = document.querySelectorAll('input[name=direction]');
+    var render = function () {
+      var target = map[String(party.value || '').trim().toLowerCase()];
+      var from = acct && acct.selectedIndex >= 0 ? acct.options[acct.selectedIndex].text : '';
+      if (!target) { box.hidden = true; box.textContent = ''; return; }
+      var d = document.querySelector('input[name=direction]:checked');
+      var what = d && d.value === 'in' ? 'keluar' : (d ? 'masuk' : 'berlawanan');
+      box.hidden = false;
+      box.textContent = 'Pihak ini adalah rekening ' + target + '. Saat disimpan, mutasi ' + what + ' otomatis tercatat di ' + target
+        + (from && acct.value ? ' (lawan dari ' + from + ')' : '') + ' — tidak perlu diinput manual di sana.';
+    };
+    party.addEventListener('change', render);
+    if (acct) acct.addEventListener('change', render);
+    Array.prototype.forEach.call(dirs, function (r) { r.addEventListener('change', render); });
+    render();
+  })();
   /* --- Pihak ↔ Bank/rekening pihak saling terhubung: memilih Pihak mengisi rekening miliknya (rekening pertama bila beberapa);
          memilih rekening mengisi Pihak pemiliknya. Pemilik rekening dibaca dari data-party pada opsi (master Rekening Lawan). --- */
   (function () {

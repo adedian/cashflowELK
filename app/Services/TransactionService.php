@@ -75,7 +75,7 @@ final class TransactionService
         }
 
         $lim = static fn(string $k, int $n) => mb_substr(trim((string) ($in[$k] ?? '')), 0, $n);
-        $d['voucher_code'] = $lim('voucher_code', 30) ?: null;
+        $d['voucher_code'] = VoucherNoService::normalize($lim('voucher_code', 30), trim((string) ($in['tx_date'] ?? ''))) ?: null;
         $d['counterparty'] = PartyService::clean((string) ($in['counterparty'] ?? '')) ?: null;
         $d['description'] = $summary !== '' ? $summary : null;   // ringkasan (daftar/pencarian): uraian pertama, atau semua uraian digabung
         $d['note'] = trim((string) ($in['note'] ?? '')) !== '' ? mb_substr(trim((string) $in['note']), 0, 5000) : null;
@@ -117,6 +117,7 @@ final class TransactionService
                 $err['counterparty_detail'] = 'Pilih rekening lawan dari daftar (tambahkan di Master Data jika belum ada).';
             }
         }
+        $err += MirrorService::validate($d);   // Pihak = rekening internal: mutasi lawan otomatis (rekening beda, tanggal sah)
         return [$d, $err];
     }
 
@@ -283,6 +284,10 @@ final class TransactionService
             if (($d['counterparty'] ?? null) !== null) {
                 PartyService::ensure($d['counterparty']);
             }
+            if (trim((string) ($d['voucher_code'] ?? '')) === '' && !empty($d['account_id']) && !empty($d['tx_date'])) {
+                // Kode bukti dikosongkan: nomor berikutnya otomatis, melanjutkan nomor yang sudah ada (BM / BK yy/mm/nnn)
+                $d['voucher_code'] = VoucherNoService::assign((int) $d['account_id'], (string) $d['tx_date'], bccomp((string) ($d['debit'] ?? '0'), '0', 2) > 0 ? 'in' : 'out');
+            }
             $id = Db::insert('transactions', $d + ['seq' => $seq, 'idem_key' => $idemKey, 'created_by' => $userId]);
             if ($lines !== null) {
                 self::saveLines($id, $lines);
@@ -291,6 +296,7 @@ final class TransactionService
             if ($ref !== null) {
                 TxLinkService::sync($id, $d, $ref, $userId, $confirmDup);   // LinkError -> seluruh penyimpanan dibatalkan
             }
+            MirrorService::sync($id, $userId);   // Pihak = rekening internal -> mutasi lawan otomatis (atomik)
             Version::bump('transactions');
             return $id;
         });
@@ -304,6 +310,9 @@ final class TransactionService
             $old = Db::one('SELECT * FROM transactions WHERE id = ? FOR UPDATE', [$id]);
             if (!$old) {
                 throw new RuntimeException('Transaksi tidak ditemukan.');
+            }
+            if (!empty($old['mirror_of'])) {
+                throw new RuntimeException(MirrorService::ownedMessage((int) $old['mirror_of']));
             }
             if ($old['voided_at'] !== null) {
                 throw new RuntimeException('Transaksi yang sudah dibatalkan tidak dapat diubah. Pulihkan terlebih dahulu.');
@@ -332,6 +341,7 @@ final class TransactionService
                 // form lama tanpa kolom referensi: tautan dipertahankan, tetapi arah/nominal baru harus tetap muat pada sumbernya
                 TxLinkService::sync($id, $d, $link['type'] . ':' . $link['id'], $userId, true);
             }
+            MirrorService::sync($id, $userId);   // ikutkan perubahan ke mutasi lawan (buat / perbarui / batalkan)
             Version::bump('transactions');
         });
     }
@@ -347,12 +357,16 @@ final class TransactionService
             if (!$old) {
                 throw new RuntimeException('Transaksi tidak ditemukan.');
             }
+            if (!empty($old['mirror_of'])) {
+                throw new RuntimeException(MirrorService::ownedMessage((int) $old['mirror_of']));
+            }
             if ($old['voided_at'] !== null) {
                 throw new RuntimeException('Transaksi sudah dibatalkan.');
             }
             Db::q('UPDATE transactions SET voided_at = NOW(), voided_by = ?, void_reason = ? WHERE id = ?', [$userId, $reason, $id]);
             Audit::log('tx_void', 'transaction', (string) $id, 'Batalkan (void): ' . self::summaryLine($old) . ' — ' . $reason, self::pick($old), ['voided' => true, 'reason' => $reason]);
             TxLinkService::onVoid($id);   // pembayaran/penerimaan/realisasi yang bertaut tidak lagi dihitung
+            MirrorService::onVoid($id, $userId, $reason);   // mutasi lawan otomatis ikut dibatalkan
             Version::bump('transactions');
         });
     }
@@ -364,9 +378,13 @@ final class TransactionService
             if (!$old || $old['voided_at'] === null) {
                 throw new RuntimeException('Transaksi tidak ditemukan atau tidak dalam keadaan dibatalkan.');
             }
+            if (!empty($old['mirror_of'])) {
+                throw new RuntimeException(MirrorService::ownedMessage((int) $old['mirror_of']));
+            }
             Db::q('UPDATE transactions SET voided_at = NULL, voided_by = NULL, void_reason = NULL, updated_by = ? WHERE id = ?', [$userId, $id]);
             Audit::log('tx_restore', 'transaction', (string) $id, 'Pulihkan transaksi: ' . self::summaryLine($old), ['voided' => true], ['voided' => false]);
             TxLinkService::onRestore($id);   // dihitung lagi bila masih muat dalam sisa sumbernya
+            MirrorService::onRestore($id, $userId);   // mutasi lawan otomatis dipulihkan / dibuat lagi sesuai Pihak
             Version::bump('transactions');
         });
     }
