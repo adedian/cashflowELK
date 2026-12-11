@@ -213,10 +213,13 @@
 
   /* ---------- daftar dari server (No. Invoice/PO) ---------- */
   function enhanceRemote(root) {
+    if (root.comboApi) return;   // sudah diubah (baris uraian baru memanggil scan() lagi)
     var hidden = root.querySelector('.combo-value');
     var url = root.getAttribute('data-combo-remote');
     var dirName = root.getAttribute('data-dir-name') || 'direction';
     var tx = root.getAttribute('data-tx') || '';
+    var partyField = root.getAttribute('data-party-field') || '';   // id kolom Pihak: daftar hanya memuat referensi milik pihak itu
+    function partyVal() { var f = partyField ? document.getElementById(partyField) : null; return f ? String(f.value || '').trim() : ''; }
     var ui = build(root.getAttribute('data-placeholder') || 'Cari nomor invoice/PO, pihak, atau uraian…', 'No. invoice / PO');
     ui.input.style.width = '100%';
     root.appendChild(ui.wrap);
@@ -240,6 +243,7 @@
       none.appendChild(el('div', 'combo-t', '— tanpa referensi —'));
       none.addEventListener('mousedown', function () { pick(null); pop.close(); });
       if (!q) ui.list.appendChild(none);
+      if (!items.length && partyVal() && !q) { ui.list.appendChild(el('li', 'combo-empty', 'Tidak ada referensi milik “' + partyVal() + '” yang masih memiliki sisa. Kosongkan kolom Pihak untuk melihat semua.')); place(ui); return; }
       if (!items.length) { ui.list.appendChild(el('li', 'combo-empty', q ? 'Tidak ada referensi yang cocok dengan “' + q + '”.' : (dir() === 'in' ? 'Belum ada Piutang atau item Proyeksi penerimaan yang masih memiliki sisa.' : 'Belum ada Hutang atau item Proyeksi pengeluaran yang masih memiliki sisa.'))); place(ui); return; }
       var group = null;
       items.forEach(function (it) {
@@ -265,7 +269,7 @@
       var d = dir();
       var my = ++seq;
       msg('Memuat daftar…', 'combo-empty combo-loading');
-      var u = ELKurl(url) + '?dir=' + encodeURIComponent(d) + '&q=' + encodeURIComponent(q || '') + (tx ? '&tx=' + encodeURIComponent(tx) : '');
+      var u = ELKurl(url) + '?dir=' + encodeURIComponent(d) + '&q=' + encodeURIComponent(q || '') + (tx ? '&tx=' + encodeURIComponent(tx) : '') + (partyVal() ? '&party=' + encodeURIComponent(partyVal()) : '');
       fetch(u, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } })
         .then(function (r) { if (r.status === 401) { window.location.href = ELKurl('/login'); return null; } return r.json().catch(function () { return null; }); })
         .then(function (j) {
@@ -290,5 +294,8 @@
     Array.prototype.forEach.call(document.querySelectorAll('[data-combo-remote]'), enhanceRemote);
   });
   // halaman yang menyisipkan <select> belakangan (mis. hasil muat ulang parsial) dapat memanggil ELKCombo.scan()
-  window.ELKCombo = { scan: function (root) { Array.prototype.forEach.call((root || document).querySelectorAll('select'), enhanceSelect); } };
+  window.ELKCombo = { scan: function (root) {
+    Array.prototype.forEach.call((root || document).querySelectorAll('select'), enhanceSelect);
+    Array.prototype.forEach.call((root || document).querySelectorAll('[data-combo-remote]'), enhanceRemote);
+  } };
 })();

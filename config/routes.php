@@ -116,6 +116,7 @@ return [
     ['POST', '/master/parties/{id}/delete', 'MasterController@deleteParty', 'admin'],
     ['POST', '/api/parties',             'MasterController@createPartyApi', 'admin'],
     ['POST', '/api/counterparties',      'MasterController@createCounterpartyApi', 'admin'],
+    ['POST', '/api/projects',            'MasterController@createProjectApi', 'admin'],     // proyek baru dari dropdown Proyek formulir Transaksi
     ['POST', '/api/categories',          'MasterController@createCategoryApi', 'admin'],   // kategori baru dari dropdown Kategori formulir Transaksi   // tambah cepat Bank / rekening pihak dari formulir Transaksi
     ['POST', '/master/suppliers',        'MasterController@saveSupplier', 'admin'],
     ['POST', '/master/suppliers/{id}',   'MasterController@saveSupplier', 'admin'],

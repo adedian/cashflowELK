@@ -96,6 +96,7 @@ final class Filters
             'dir' => in_array($dir, ['in', 'out'], true) ? $dir : '',
             'kind' => in_array($kind, ['pendapatan', 'biaya', 'pajak', 'pembiayaan', 'transfer', 'lainnya'], true) ? $kind : '',
             'party' => mb_substr(trim($r->str('party')), 0, 190),
+            'status' => in_array($r->str('status'), ['komplit', 'belum'], true) ? $r->str('status') : '',   // status data: komplit | belum (belum komplit)
             'q' => $q, 'flagged' => $r->str('flagged') === '1', 'tutup' => $tutup, 'tutup_from' => $tr[0] ?? null, 'tutup_to' => $tr[1] ?? null,
         ];
     }

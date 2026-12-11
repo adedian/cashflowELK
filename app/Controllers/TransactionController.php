@@ -86,16 +86,21 @@ final class TransactionController extends Controller
             $actions .= '<a class="btn btn-orange" href="' . e(url('/transactions/' . $t['id'] . '/edit')) . '"><svg class="i i-sm"><use href="#i-edit"/></svg>Ubah</a>';
         }
         Page::set(['title' => 'Detail transaksi', 'subtitle' => ($t['voucher_code'] ?: 'Tanpa kode bukti') . ' · ' . fmt_date($t['tx_date']), 'actions' => $actions, 'scripts' => ['tx-nav.js']]);
-        // keterhubungan: sumber yang dibayar/diterima/direalisasikan lewat transaksi ini (satu transaksi = satu sumber) + rujukan historis
-        $link = TxLinkService::linkOf((int) $t['id']);
-        $related = ['link' => null, 'legacy' => Db::all('SELECT id, kind, customer, invoice_no, paid, pay_ref FROM invoices WHERE pay_tx_id = ? ORDER BY id', [(int) $t['id']])];
-        if ($link && !$link['legacy']) {
-            $related['link'] = (TxLinkService::label($link['type'], $link['id'], (int) $t['id']) ?? []) + ['type' => $link['type'], 'sid' => $link['id'], 'link_amount' => $link['amount']];
+        // keterhubungan: sumber yang dibayar/diterima/direalisasikan lewat transaksi ini (satu sumber per baris uraian) + rujukan historis
+        $related = ['links' => [], 'legacy' => Db::all('SELECT id, kind, customer, invoice_no, paid, pay_ref FROM invoices WHERE pay_tx_id = ? ORDER BY id', [(int) $t['id']])];
+        foreach (TxLinkService::linksOf((int) $t['id']) as $link) {
+            if (!$link['legacy']) {
+                $related['links'][] = (TxLinkService::label($link['type'], $link['id'], (int) $t['id']) ?? []) + ['type' => $link['type'], 'sid' => $link['id'], 'link_amount' => $link['amount']];
+            }
         }
         $fcDecision = null;
-        if ($this->isAdmin() && $t['voided_at'] === null && $related['link'] && $related['link']['type'] === 'forecast') {
-            $fi = Db::one('SELECT * FROM forecast_items WHERE id = ?', [(int) $related['link']['sid']]);
-            $fcDecision = $fi ? ['it' => $fi, 'sum' => \App\Services\ForecastService::summary($fi), 'isAdmin' => true] : null;
+        if ($this->isAdmin() && $t['voided_at'] === null) {
+            foreach ($related['links'] as $rl) {
+                if ($rl['type'] === 'forecast' && ($fi = Db::one('SELECT * FROM forecast_items WHERE id = ?', [(int) $rl['sid']]))) {
+                    $fcDecision = ['it' => $fi, 'sum' => \App\Services\ForecastService::summary($fi), 'isAdmin' => true];
+                    break;
+                }
+            }
         }
         $mirrorSrc = !empty($t['mirror_of']) ? \App\Services\MirrorService::sourceOf((int) $t['mirror_of']) : null;   // bila ini mutasi lawan otomatis: mutasi asalnya
         $mirrorOut = empty($t['mirror_of']) ? \App\Services\MirrorService::mirrorOf((int) $t['id']) : null;          // bila ini mutasi asal: mutasi lawannya
@@ -157,7 +162,7 @@ final class TransactionController extends Controller
             return $this->form($this->req->post, $err, null, 422);
         }
         try {
-            $id = TransactionService::create($d, (int) $this->user()['id'], (string) $this->req->str('idem_key'), $this->refInput(), $this->req->bool('confirm_dup'));
+            $id = TransactionService::create($d, (int) $this->user()['id'], (string) $this->req->str('idem_key'), null, $this->req->bool('confirm_dup'));
         } catch (LinkError $e) {
             return $this->form($this->req->post, ['source_ref' => $e->getMessage()] + ($e->duplicate ? ['_dup' => '1'] : []), null, 422);
         } catch (\Throwable $e) {
@@ -184,11 +189,14 @@ final class TransactionController extends Controller
         $t['direction'] = bccomp((string) $t['debit'], '0', 2) !== 0 ? 'in' : 'out';
         $t['amount'] = $t['direction'] === 'in' ? $t['debit'] : $t['credit'];
         $t['lines'] = TransactionService::lines($t);
-        $link = TxLinkService::linkOf((int) $id);
-        if ($link && !$link['legacy']) {
-            $t['source_ref'] = $link['type'] . ':' . $link['id'];
-        } elseif ($link) {
-            $t['legacy_link'] = (int) $link['id'];
+        $links = TxLinkService::linksOf((int) $id);
+        if ($links && $links[0]['legacy']) {
+            $t['legacy_link'] = (int) $links[0]['id'];
+        } elseif ($links && !array_filter($t['lines'], static fn($l) => ($l['source_ref'] ?? null) !== null)) {
+            // transaksi lama (satu sumber untuk seluruh transaksi): setiap barisnya mengikuti sumber itu
+            foreach ($t['lines'] as $k => $l) {
+                $t['lines'][$k]['source_ref'] = $links[0]['type'] . ':' . $links[0]['id'];
+            }
         }
         $warn = $both ? 'Baris ini punya nilai masuk DAN keluar sekaligus (dari Excel). Menyimpan akan memakai jenis dan nominal di bawah saja.' : null;
         return $this->form($t, [], (int) $id, 200, $warn);
@@ -202,7 +210,7 @@ final class TransactionController extends Controller
             return $this->form($this->req->post, $err, (int) $id, 422);
         }
         try {
-            TransactionService::update((int) $id, $d, (int) $this->user()['id'], $this->req->str('row_version') === '' ? null : $this->req->int('row_version'), $this->refInput(), $this->req->bool('confirm_dup'));
+            TransactionService::update((int) $id, $d, (int) $this->user()['id'], $this->req->str('row_version') === '' ? null : $this->req->int('row_version'), null, $this->req->bool('confirm_dup'));
         } catch (LinkError $e) {
             return $this->form($this->req->post, ['source_ref' => $e->getMessage()] + ($e->duplicate ? ['_dup' => '1'] : []), (int) $id, 422);
         } catch (RuntimeException $e) {
@@ -239,12 +247,6 @@ final class TransactionController extends Controller
         return $this->redirect('/transactions/' . (int) $id);
     }
 
-    /** Nilai kolom referensi dari formulir; null = formulir lama tanpa kolom itu (tautan tidak diubah). */
-    private function refInput(): ?string
-    {
-        return array_key_exists('source_ref', $this->req->post) ? trim((string) $this->req->post['source_ref']) : null;
-    }
-
     /** Usulan Kode bukti berikutnya (rekening + tanggal + arah), melanjutkan nomor yang sudah ada. */
     public function voucherNext(): Response
     {
@@ -265,7 +267,7 @@ final class TransactionController extends Controller
         $tx = $this->req->int('tx') ?: null;
         $this->releaseSession();
         try {
-            return $this->json(['ok' => true, 'dir' => $dir, 'items' => TxLinkService::options($dir, $this->req->str('q'), $tx)]);
+            return $this->json(['ok' => true, 'dir' => $dir, 'items' => TxLinkService::options($dir, $this->req->str('q'), $tx, 40, $this->req->str('party'))]);
         } catch (\Throwable $e) {
             app_log('refs gagal: ' . $e->getMessage());
             return $this->fail('Daftar referensi gagal dimuat.', 500);
@@ -281,24 +283,40 @@ final class TransactionController extends Controller
             $amts = is_array($t['line_amount'] ?? null) ? array_values($t['line_amount']) : [];
             $cats = is_array($t['line_cat'] ?? null) ? array_values($t['line_cat']) : [];
             $projs = is_array($t['line_proj'] ?? null) ? array_values($t['line_proj']) : [];
+            $refs = is_array($t['line_ref'] ?? null) ? array_values($t['line_ref']) : null;
             foreach (array_values($t['line_desc']) as $i => $ds) {
                 $rows[] = ['description' => is_scalar($ds) ? (string) $ds : '', 'amount' => is_scalar($amts[$i] ?? null) ? (string) $amts[$i] : '',
-                    'category_id' => is_scalar($cats[$i] ?? null) ? (string) $cats[$i] : '', 'project_id' => is_scalar($projs[$i] ?? null) ? (string) $projs[$i] : ''];
+                    'category_id' => is_scalar($cats[$i] ?? null) ? (string) $cats[$i] : '', 'project_id' => is_scalar($projs[$i] ?? null) ? (string) $projs[$i] : '',
+                    'source_ref' => $refs !== null ? (is_scalar($refs[$i] ?? null) ? trim((string) $refs[$i]) : '') : trim((string) ($t['source_ref'] ?? ''))];
             }
         } elseif (!empty($t['lines'])) {
             foreach ($t['lines'] as $l) {
-                $rows[] = ['description' => $l['description'], 'amount' => money($l['amount'], false), 'category_id' => $l['category_id'] ?? '', 'project_id' => $l['project_id'] ?? ''];
+                if (($l['pph_pct'] ?? null) !== null) {
+                    $t['pph_cut_rate'] = TransactionService::pctText($l['pph_pct']);   // baris potongan PPh otomatis: tampil sebagai kotak persentase, bukan baris biasa
+                    continue;
+                }
+                $rows[] = ['description' => $l['description'], 'amount' => money($l['amount'], false), 'category_id' => $l['category_id'] ?? '', 'project_id' => $l['project_id'] ?? '',
+                    'source_ref' => (string) ($l['source_ref'] ?? '')];
             }
         } elseif (($t['description'] ?? '') !== '' || ($t['amount'] ?? '') !== '') {
             $rows[] = ['description' => (string) ($t['description'] ?? ''), 'amount' => (string) ($t['amount'] ?? ''),
-                'category_id' => $t['category_id'] ?? '', 'project_id' => $t['project_id'] ?? ''];
+                'category_id' => $t['category_id'] ?? '', 'project_id' => $t['project_id'] ?? '',
+                'source_ref' => trim((string) ($t['source_ref'] ?? ''))];
+        }
+        // info tiap referensi terpilih (nilai awal kotak No. Invoice/PO di tiap baris)
+        $refInfos = [];
+        foreach ($rows as $r) {
+            $rf = (string) ($r['source_ref'] ?? '');
+            if ($rf !== '' && !isset($refInfos[$rf]) && ($p = TxLinkService::parseRef($rf))) {
+                $refInfos[$rf] = TxLinkService::label($p[0], $p[1], $id);
+            }
         }
         $resp = $this->view('transactions/form', [
             't' => $t, 'errors' => $errors, 'id' => $id, 'warn' => $warn, 'lineRows' => $rows,
             'accounts' => Lookup::accounts(), 'categories' => Lookup::categories(), 'projects' => Lookup::projects(),
             'counterpartyAccounts' => Lookup::counterpartyAccounts(), 'mirrorMap' => \App\Services\MirrorService::partyMap(),
             'parties' => \App\Services\PartyService::options((string) ($t['counterparty'] ?? '')),
-            'refInfo' => ($p = TxLinkService::parseRef((string) ($t['source_ref'] ?? ''))) ? TxLinkService::label($p[0], $p[1], $id) : null,
+            'refInfos' => $refInfos,
             'idem' => bin2hex(random_bytes(16)),
         ]);
         $resp->status = $status;

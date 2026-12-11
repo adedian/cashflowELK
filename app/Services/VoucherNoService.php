@@ -7,7 +7,7 @@ use App\Core\Db;
 
 /**
  * Penomoran Kode bukti Mutasi Bank otomatis. SEMUA bukti bank memakai satu format: "<AWALAN> <tahun 2 digit>/<bulan>/<urut 3 digit>",
- * mis. "BK 26/12/001", "BM 26/12/005", "BML 26/11/001", "BKL 26/11/002". Urut dimulai 001 tiap awalan + bulan + tahun.
+ * mis. "BK 26/12/001", "BM 26/12/005", "BML 26/11/001", "BKL 26/11/002". Urut dimulai 001 tiap REKENING + awalan + bulan + tahun (setiap rekening punya nomor urut sendiri, tidak berbagi dengan rekening lain).
  * Awalan mengikuti rekening & arah (Masuk / Keluar) yang sudah dipakai rekening itu (BCA Giro = BM / BK, BCA Loan = BML / BKL).
  * Bentuk lama "<AWALAN> <bulan>/<urut>" (mis. "BM 10/13") dikonversi oleh migrasi 2026-12-09 dan, bila masih diketik / diimpor,
  * diubah otomatis oleh normalize() ke bentuk baru. Nomor Transfer Antar Rekening ("26/12/001", tanpa awalan huruf) tidak ikut.
@@ -44,12 +44,12 @@ final class VoucherNoService
         return $rows ? (string) $rows[0]['p'] : null;
     }
 
-    /** Nomor urut terbesar yang sudah dipakai pada awalan + tahun + bulan ini; transaksi yang dibatalkan ikut dihitung agar nomor tidak dipakai ulang. */
-    private static function lastSeq(string $prefix, string $date): int
+    /** Nomor urut terbesar yang sudah dipakai REKENING ini pada awalan + tahun + bulan ini; transaksi yang dibatalkan ikut dihitung agar nomor tidak dipakai ulang. */
+    private static function lastSeq(int $accountId, string $prefix, string $date): int
     {
         $max = Db::val(
-            "SELECT MAX(CAST(SUBSTRING_INDEX(voucher_code, '/', -1) AS UNSIGNED)) FROM transactions WHERE voucher_code REGEXP ?",
-            ['^' . $prefix . ' ' . date('y', strtotime($date)) . '/' . date('m', strtotime($date)) . '/[0-9]+$']
+            "SELECT MAX(CAST(SUBSTRING_INDEX(voucher_code, '/', -1) AS UNSIGNED)) FROM transactions WHERE account_id = ? AND voucher_code REGEXP ?",
+            [$accountId, '^' . $prefix . ' ' . date('y', strtotime($date)) . '/' . date('m', strtotime($date)) . '/[0-9]+$']
         );
         return (int) $max;
     }
@@ -85,7 +85,7 @@ final class VoucherNoService
     {
         $dir = $dir === 'out' ? 'out' : 'in';
         $p = self::prefix($accountId, $dir);
-        return self::format($p, $date, self::lastSeq($p, $date) + 1);
+        return self::format($p, $date, self::lastSeq($accountId, $p, $date) + 1);
     }
 
     /**
@@ -96,8 +96,8 @@ final class VoucherNoService
     {
         $dir = $dir === 'out' ? 'out' : 'in';
         $p = self::prefix($accountId, $dir);
-        $last = self::lastSeq($p, $date);
-        $k = 'V' . $p . date('Ym', strtotime($date)) . 'n';
+        $last = self::lastSeq($accountId, $p, $date);
+        $k = 'V' . $accountId . $p . date('Ym', strtotime($date)) . 'n';
         Db::q('INSERT INTO number_seq (k, n) VALUES (?, LAST_INSERT_ID(?)) ON DUPLICATE KEY UPDATE n = LAST_INSERT_ID(GREATEST(n, ?) + 1)', [$k, $last + 1, $last]);
         return self::format($p, $date, (int) Db::val('SELECT LAST_INSERT_ID()'));
     }

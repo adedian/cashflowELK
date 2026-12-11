@@ -100,14 +100,59 @@
 
   /* --- formulir: uraian banyak baris (uraian + jumlah), total otomatis. Server memvalidasi ulang. --- */
   var num = function (v) { v = String(v || '').replace(/Rp|\s/g, ''); if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(v)) v = v.replace(/\./g, '').replace(',', '.'); else v = v.replace(',', '.'); var f = parseFloat(v); return isNaN(f) ? null : f; };
-  var onLinesChange = null;       // diisi blok No. Invoice/PO (cek sisa terhadap total)
+  var onLinesChange = null;       // diisi blok No. lampiran per baris (cek sisa terhadap jumlah baris)
   var refreshLines = function () {};   // diisi saat baris uraian ada: hitung ulang total (dipanggil setelah isian otomatis)
   var lineBox = document.getElementById('lineRows');
-  function totalNum() {
+  function baseNum() {   // jumlah semua uraian biasa (tanpa baris potongan PPh)
     var t = 0;
     if (lineBox) Array.prototype.forEach.call(lineBox.querySelectorAll('.line-amt'), function (i) { var n = num(i.value); if (n !== null) t += n; });
     return Math.round(t * 100) / 100;
   }
+  /* Potongan PPh = persentase ÷ 100 × (Σ uraian ÷ 0,11) = persentase × Σ uraian ÷ 11 (dibulatkan ke sen). Hanya tampilan: server menghitung ulang. */
+  var pphEl = { box: document.getElementById('pphCutBox'), inp: document.getElementById('pph_cut_rate'), row: document.getElementById('pphCutRow') };
+  function pphRate() {
+    if (!pphEl.inp || pphEl.inp.disabled) return null;
+    var r = num(pphEl.inp.value);
+    return r !== null && r > 0 && r <= 100 ? r : null;
+  }
+  function pphCutNum() {
+    var r = pphRate(), b = Math.round(baseNum() * 100);
+    return r === null || b <= 0 ? 0 : Math.round(r * b / 11) / 100;
+  }
+  function totalNum() { return Math.round((baseNum() - pphCutNum()) * 100) / 100; }
+  var idr = function (n) { return n.toLocaleString('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 2 }); };
+  function pphPaint() {   // baris potongan (hanya tampil) + rumusnya; tampil hanya bila fitur aktif
+    if (!pphEl.row) return;
+    var on = pphEl.inp && !pphEl.inp.disabled, r = pphRate(), base = baseNum(), cut = pphCutNum();
+    pphEl.row.hidden = !on;
+    if (!on) return;
+    var rt = r === null ? '…' : String(r).replace('.', ',');
+    document.getElementById('pphCutDesc').value = 'Potongan PPh ' + rt + '%';
+    document.getElementById('pphCutAmt').value = cut ? '-' + idr(cut) : '';
+    var cs = lineBox ? lineBox.querySelector('.line-cat') : null;
+    document.getElementById('pphCutCat').value = cs && cs.value && cs.selectedIndex >= 0 ? cs.options[cs.selectedIndex].text : 'mengikuti uraian pertama';
+    var ps = lineBox ? lineBox.querySelector('.line-proj') : null, pj = document.getElementById('pphCutProj');
+    if (pj) pj.value = ps && ps.value && ps.selectedIndex >= 0 ? ps.options[ps.selectedIndex].text : 'mengikuti uraian pertama';
+    var h = document.getElementById('pphCutHint');
+    if (r === null) h.textContent = 'Isi persentase PPh (mis. 2). Rumus: persentase × (jumlah uraian ÷ 0,11).';
+    else if (base <= 0) h.textContent = 'Potongan PPh dihitung dari jumlah uraian; isi jumlah uraian lebih dulu.';
+    else h.textContent = 'DPP = Rp ' + idr(Math.round(base / 0.11 * 100) / 100) + ' (jumlah uraian Rp ' + idr(base) + ' ÷ 0,11) · Potongan PPh = ' + rt + '% × DPP = Rp ' + idr(cut) + '. Jumlah uraian asli tidak berubah.';
+  }
+  function pphSet(on) {   // aktif/nonaktif: nonaktif = persentase dikosongkan & tidak terkirim (perhitungan ikut mati)
+    if (!pphEl.inp) return;
+    pphEl.inp.disabled = !on;
+    if (!on) pphEl.inp.value = '';
+    pphEl.box.hidden = !on;
+    if (on) pphEl.inp.focus();
+    if (typeof refreshLines === 'function') refreshLines();
+  }
+  (function () {
+    var b = document.getElementById('pphCutBtn'), off = document.getElementById('pphCutOff'), del = document.getElementById('pphCutDel');
+    if (b) b.addEventListener('click', function () { if (pphEl.inp && !pphEl.inp.disabled) pphEl.inp.focus(); else pphSet(true); });
+    if (off) off.addEventListener('click', function () { pphSet(false); });
+    if (del) del.addEventListener('click', function () { pphSet(false); });
+    if (pphEl.inp) pphEl.inp.addEventListener('input', function () { if (typeof refreshLines === 'function') refreshLines(); });
+  })();
   if (lineBox) {
     var totalEl = document.getElementById('txTotal');
     var addBtn = document.getElementById('lineAdd');
@@ -115,15 +160,17 @@
     var max = parseInt(document.getElementById('lines').getAttribute('data-max'), 10) || 30;
     var refresh = function () {
       var rows = lineBox.querySelectorAll('.line-row');
-      // id lama (description/amount) selalu menempel pada baris pertama: dipakai label, isian otomatis dari No. Invoice/PO
+      // id lama (description/amount) selalu menempel pada baris pertama: dipakai label
       Array.prototype.forEach.call(rows, function (r, i) {
         var d = r.querySelector('.line-desc'), a = r.querySelector('.line-amt');
         if (i === 0) { d.id = 'description'; a.id = 'amount'; } else { d.removeAttribute('id'); a.removeAttribute('id'); }
       });
+      pphPaint();
       if (totalEl) { var t = totalNum(); totalEl.value = t.toLocaleString('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 2 }); totalEl.classList.toggle('neg', t < 0); }
       if (addBtn) addBtn.disabled = rows.length >= max;
       if (onLinesChange) onLinesChange();
     };
+    lineBox.addEventListener('change', function (e) { if (e.target.classList && (e.target.classList.contains('line-cat') || e.target.classList.contains('line-proj'))) refresh(); });
     lineBox.addEventListener('input', function (e) {
       if (e.target.dataset && e.target.dataset.auto) delete e.target.dataset.auto;   // ketikan pengguna menggantikan isian otomatis
       if (e.target.classList.contains('line-amt')) refresh();
@@ -146,18 +193,21 @@
       var row = del.closest('.line-row');
       if (lineBox.querySelectorAll('.line-row').length > 1) { row.parentNode.removeChild(row); }
       else {
-        Array.prototype.forEach.call(row.querySelectorAll('input'), function (i) { i.value = ''; delete i.dataset.auto; });
+        Array.prototype.forEach.call(row.querySelectorAll('input'), function (i) { if (i.closest('.line-ref') || i.classList.contains('combo-input')) return; i.value = ''; delete i.dataset.auto; });
         Array.prototype.forEach.call(row.querySelectorAll('select'), function (s) { s.value = ''; s.dispatchEvent(new Event('change', { bubbles: true })); });
+        var rr = row.querySelector('.line-ref'); if (rr && rr.comboApi) rr.comboApi.clear();
+        var hh = row.querySelector('.line-hint'); if (hh) { hh.hidden = true; hh.textContent = ''; }
       }
       refresh();
     });
     if (addBtn && tpl) addBtn.addEventListener('click', function () {
       if (lineBox.querySelectorAll('.line-row').length >= max) return;
       lineBox.appendChild(tpl.content.cloneNode(true));
-      if (window.ELKCombo) window.ELKCombo.scan(lineBox.lastElementChild);   // dropdown kategori/proyek baris baru = kotak pencarian juga
+      if (window.ELKCombo) window.ELKCombo.scan(lineBox.lastElementChild);   // dropdown kategori, proyek & No. Invoice/PO baris baru = kotak pencarian juga
       refresh();
       var rows = lineBox.querySelectorAll('.line-row');
-      rows[rows.length - 1].querySelector('.line-desc').focus();
+      var nr = rows[rows.length - 1]; nr.__hintOwn = false;
+      nr.querySelector('.line-desc').focus();
     });
     // kategori baru (Tambah cepat di salah satu baris): letakkan di kelompok jenisnya dan sediakan juga di baris lain + templat baris baru
     var placeCat = function (s, value, name, label) {   // pastikan opsi ada di s dan berada di kelompok jenisnya
@@ -169,6 +219,15 @@
     };
     lineBox.addEventListener('combo:created', function (e) {
       var src = e.target, d = e.detail;
+      if (src && src.classList && src.classList.contains('line-proj') && d && d.value) {   // proyek baru: sediakan juga di baris lain + templat baris baru
+        var addProj = function (s) {
+          if (!s || Array.prototype.some.call(s.options, function (o) { return o.value === d.value; })) return;
+          s.appendChild(new Option(d.name, d.value));
+        };
+        Array.prototype.forEach.call(lineBox.querySelectorAll('.line-proj'), addProj);
+        if (tpl) addProj(tpl.content.querySelector('.line-proj'));
+        return;
+      }
       if (!src || !src.classList || !src.classList.contains('line-cat') || !d || !d.data) return;
       var label = d.data.kind_label || 'Lainnya';
       Array.prototype.forEach.call(lineBox.querySelectorAll('.line-cat'), function (s) { placeCat(s, d.value, d.name, label); });
@@ -178,60 +237,83 @@
     refresh();
   }
 
-  /* --- formulir: No. Invoice/PO (dropdown dinamis) — isi otomatis & ganti jenis transaksi --- */
-  var refBox = document.getElementById('ref_combo');
-  if (refBox) {
-    var hint = document.getElementById('refHint');
-    // description/amount = baris uraian pertama (id-nya selalu menempel di baris pertama; dicari saat dipakai)
-    var fld = { counterparty: document.getElementById('counterparty'), account: document.getElementById('account_id'),
-      get description() { return document.getElementById('description'); }, get amount() { return document.getElementById('amount'); } };
-    var picked = null;
+  /* --- formulir: No. lampiran (SJ / invoice / PO) PER BARIS uraian (dropdown dinamis) — isi otomatis, cek sisa, ganti jenis transaksi --- */
+  if (lineBox && document.querySelector('.line-ref')) {
+    var fld = { counterparty: document.getElementById('counterparty'), account: document.getElementById('account_id') };
     (function () { var n = fld.counterparty; if (n) { n.addEventListener('input', function () { delete n.dataset.auto; }); n.addEventListener('change', function () { delete n.dataset.auto; }); } })();
     if (fld.account) fld.account.addEventListener('change', function () { delete fld.account.dataset.auto; });
     var fmt = function (n) { return 'Rp ' + n.toLocaleString('id-ID', { maximumFractionDigits: 2 }); };
-    function setHint(text, warn) { if (!hint) return; hint.hidden = !text; hint.textContent = text || ''; hint.classList.toggle('warn', !!warn); }
-    function checkAmount() {
-      if (!picked || !lineBox) return;
-      var a = totalNum(), rem = parseFloat(picked.remaining);
-      var base = 'Sisa ' + picked.remaining_fmt + ' dari ' + picked.amount_fmt + '. Isi nominal sesuai yang benar-benar ' + (picked.direction === 'out' ? 'dibayar' : 'diterima') + ' (boleh sebagian).';
-      if (a > rem + 0.004) setHint('Nominal ' + fmt(a) + ' melebihi sisa ' + picked.remaining_fmt + ' — akan ditolak saat disimpan.', true);
-      else setHint(base, false);
-    }
-    function setVal(n, val) {
+    var rowRoot = function (row) { return row.querySelector('.line-ref'); };
+    var pickedOf = function (row) { var r = rowRoot(row); return r && r.__picked ? r.__picked : null; };
+    var setHint = function (row, text, warn) {
+      var h = row.querySelector('.line-hint'); if (!h) return;
+      h.hidden = !text; h.textContent = text || ''; h.classList.toggle('warn', !!warn);
+    };
+    // sisa tiap sumber dibandingkan dengan JUMLAH SEMUA baris yang memilih sumber yang sama
+    var checkAll = function () {
+      var sums = {}, rows = lineBox.querySelectorAll('.line-row');
+      Array.prototype.forEach.call(rows, function (row) {
+        var it = pickedOf(row); if (!it) return;
+        var n = num(row.querySelector('.line-amt').value);
+        sums[it.value] = (sums[it.value] || 0) + (n === null ? 0 : n);
+      });
+      Array.prototype.forEach.call(rows, function (row) {
+        var it = pickedOf(row);
+        if (!it) { if (!row.__hintOwn) setHint(row, '', false); return; }
+        var a = sums[it.value] || 0, rem = parseFloat(it.remaining);
+        if (a > rem + 0.004) setHint(row, 'Jumlah ' + fmt(a) + ' melebihi sisa ' + it.remaining_fmt + ' — akan ditolak saat disimpan.', true);
+        else setHint(row, 'Sisa ' + it.remaining_fmt + ' dari ' + it.amount_fmt + '. Isi jumlah sesuai yang benar-benar ' + (it.direction === 'out' ? 'dibayar' : 'diterima') + ' (boleh sebagian).', false);
+        row.__hintOwn = false;
+      });
+    };
+    onLinesChange = checkAll;
+    var setVal = function (n, val) {
       if (n.tagName === 'SELECT') {
         var has = false;
         Array.prototype.forEach.call(n.options, function (o) { if (o.value.toLowerCase() === String(val).toLowerCase()) { n.value = o.value; has = true; } });
         if (!has) { n.appendChild(new Option(val, val)); n.value = val; }
         n.dispatchEvent(new Event('change', { bubbles: true }));
       } else { n.value = val; }
-    }
-    function fill(n, val) { if (!n || val == null || val === '') return; if (n.value.trim() === '' || n.dataset.auto === '1') { setVal(n, val); n.dataset.auto = '1'; } }
-    function unfill() { ['counterparty', 'description', 'amount', 'account'].forEach(function (k) { var n = fld[k]; if (n && n.dataset.auto === '1') { if (n.tagName === 'SELECT') { n.value = ''; n.dispatchEvent(new Event('change', { bubbles: true })); } else { n.value = ''; } delete n.dataset.auto; } }); }
-    document.addEventListener('combo:pick', function (e) {
-      if (e.target !== refBox) return;
-      var it = e.detail;
-      unfill();
-      picked = it;
-      if (!it) { setHint('', false); refreshLines(); return; }
-      fill(fld.counterparty, it.party, 'counterparty');
+    };
+    var fill = function (n, val) { if (!n || val == null || val === '') return; if (n.value.trim() === '' || n.dataset.auto === '1') { setVal(n, val); n.dataset.auto = '1'; } };
+    var unfillNode = function (n) {
+      if (!n || n.dataset.auto !== '1') return;
+      if (n.tagName === 'SELECT') { n.value = ''; n.dispatchEvent(new Event('change', { bubbles: true })); } else { n.value = ''; }
+      delete n.dataset.auto;
+    };
+    var anyPicked = function () { return Array.prototype.some.call(lineBox.querySelectorAll('.line-row'), function (r) { return !!pickedOf(r); }); };
+
+    lineBox.addEventListener('combo:pick', function (e) {
+      var root = e.target && e.target.closest ? e.target.closest('.line-ref') : null;
+      if (!root) return;
+      var row = root.closest('.line-row'), it = e.detail;
+      unfillNode(row.querySelector('.line-desc')); unfillNode(row.querySelector('.line-amt'));
+      root.__picked = it;
+      if (!it) { if (!anyPicked()) { unfillNode(fld.counterparty); unfillNode(fld.account); } refreshLines(); return; }
+      fill(fld.counterparty, it.party);
       var d = it.group === 'Hutang' ? 'Pembayaran hutang ' + (it.party || '') + (it.description ? ' — ' + it.description : '') : it.group === 'Piutang' ? 'Penerimaan piutang ' + (it.party || '') + (it.ref_no ? ' — ' + it.ref_no : '') : (it.title || '');
-      fill(fld.description, d.slice(0, 500), 'description');
-      fill(fld.amount, it.remaining_fmt.replace(/^Rp\s*/, ''), 'amount');
-      if (it.account_id) fill(fld.account, String(it.account_id), 'account');
-      refreshLines();   // total + cek sisa (checkAmount dipanggil lewat onLinesChange)
-      checkAmount();
+      fill(row.querySelector('.line-desc'), d.slice(0, 500));
+      fill(row.querySelector('.line-amt'), it.remaining_fmt.replace(/^Rp\s*/, ''));
+      if (it.account_id) fill(fld.account, String(it.account_id));
+      refreshLines();   // total + cek sisa (checkAll dipanggil lewat onLinesChange)
     });
-    onLinesChange = checkAmount;
     // nilai awal (form ubah / tombol Bayar·Terima·Realisasikan): tampilkan info sisa tanpa mengubah isian
-    try { var init = JSON.parse(refBox.getAttribute('data-selected') || 'null'); if (init) { picked = init; checkAmount(); } } catch (x) { /* abaikan */ }
-    // ganti jenis transaksi: referensi lama tidak lagi sesuai -> kosongkan, daftar dimuat ulang dari sumber yang relevan
+    Array.prototype.forEach.call(lineBox.querySelectorAll('.line-ref'), function (r) {
+      try { r.__picked = JSON.parse(r.getAttribute('data-selected') || 'null'); } catch (x) { r.__picked = null; }
+    });
+    checkAll();
+    // ganti jenis transaksi: referensi lama tidak lagi sesuai -> kosongkan semua baris, daftar dimuat ulang dari sumber yang relevan
     Array.prototype.forEach.call(document.querySelectorAll('input[name="direction"]'), function (r) {
       r.addEventListener('change', function () {
-        if (refBox.comboApi && refBox.comboApi.value()) {
-          refBox.comboApi.clear();
-          setHint('Jenis transaksi diubah — referensi sebelumnya dikosongkan. Pilih ulang sesuai jenis yang baru.', true);
+        var cleared = false;
+        Array.prototype.forEach.call(lineBox.querySelectorAll('.line-ref'), function (root) {
+          if (root.comboApi && root.comboApi.value()) { root.comboApi.clear(); cleared = true; }
+          if (root.comboApi) root.comboApi.reload();
+        });
+        if (cleared) {
+          var first = lineBox.querySelector('.line-row');
+          if (first) { setHint(first, 'Jenis transaksi diubah — No. lampiran sebelumnya dikosongkan. Pilih ulang sesuai jenis yang baru.', true); first.__hintOwn = true; }
         }
-        if (refBox.comboApi) refBox.comboApi.reload();
       });
     });
   }
@@ -243,6 +325,7 @@
     var dirs = document.querySelectorAll('input[name="direction"]');
     var suggested = code.value;   // nilai yang kita isi sendiri; ketikan pengguna menggantinya = berhenti menimpa
     var seq = 0;
+    code.addEventListener('input', function () { if (code.value !== suggested) code.removeAttribute('data-auto'); });
     function dirVal() { var r = document.querySelector('input[name="direction"]:checked'); return r ? r.value : ''; }
     function ask() {
       if (code.value !== '' && code.value !== suggested) return;   // sudah diketik / dipilih pengguna
@@ -260,7 +343,7 @@
     Array.prototype.forEach.call(dirs, function (r) { r.addEventListener('change', ask); });
     ask();
   })();
-  /* --- Pihak = rekening internal: beri tahu bahwa mutasi lawannya otomatis tercatat di rekening itu. --- */
+  /* --- Pihak = rekening internal (mis. "Ronny Anthonius (loan)" = BCA Loan): beri tahu bahwa mutasi lawannya otomatis tercatat di rekening itu. --- */
   (function () {
     var party = document.getElementById('counterparty'), acct = document.getElementById('account_id'), box = document.getElementById('mirrorHint');
     if (!party || !box) return;

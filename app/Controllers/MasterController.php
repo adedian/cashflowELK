@@ -343,6 +343,33 @@ final class MasterController extends Controller
     }
 
     /**
+     * Tambah cepat Proyek dari dropdown Proyek formulir Transaksi (JSON). Isian: name. Nama yang sudah ada dikembalikan apa adanya (tidak ganda);
+     * yang nonaktif ditolak dengan petunjuk.
+     */
+    public function createProjectApi(): Response
+    {
+        $name = preg_replace('/\s+/', ' ', $this->name('name', 160));
+        if ($name === '') {
+            return $this->fail('Nama proyek wajib diisi (maks. 160 karakter).');
+        }
+        $ex = Db::one('SELECT id, name, is_active FROM projects WHERE name = ?', [$name]);
+        if ($ex) {
+            if (!(int) $ex['is_active']) {
+                return $this->fail('Proyek “' . $ex['name'] . '” sudah ada tetapi nonaktif. Aktifkan di Master Data → Proyek.');
+            }
+            return $this->ok(['value' => (string) (int) $ex['id'], 'name' => $ex['name'], 'created' => false]);
+        }
+        $id = 0;
+        Db::tx(function () use ($name, &$id) {
+            $id = (int) Db::insert('projects', ['name' => $name]);
+            Audit::log('project_create', 'project', (string) $id, "Tambah proyek $name (dari formulir Transaksi)", null, ['name' => $name]);
+            Version::bump('master');
+            Version::bump('transactions');
+        });
+        return $this->ok(['value' => (string) $id, 'name' => $name, 'created' => true]);
+    }
+
+    /**
      * Tambah cepat Bank / rekening pihak dari formulir Transaksi (JSON). Isian: bank, account_no (6–30 digit), party (opsional, nama pihak di master).
      * Label = "<Bank> <No>"; pemilik disimpan di party_id. Tidak membuat data ganda: label yang sama, atau bank + nomor yang sama (juga pada rekening lama
      * yang hanya berupa teks label), mengembalikan rekening yang sudah ada.

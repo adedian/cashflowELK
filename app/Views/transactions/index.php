@@ -15,6 +15,14 @@ $kinds = \App\Models\Lookup::KIND_LABEL;
         <?php foreach ($accounts as $a): ?><option value="<?= (int) $a['id'] ?>" <?= (int) $f['account'] === (int) $a['id'] ? 'selected' : '' ?>><?= e($a['name']) ?></option><?php endforeach; ?>
       </select>
     </div>
+    <div class="field">
+      <label for="status">Status data</label>
+      <select class="input" id="status" name="status">
+        <option value="">Semua</option>
+        <option value="komplit" <?= ($f['status'] ?? '') === 'komplit' ? 'selected' : '' ?>>Data komplit</option>
+        <option value="belum" <?= ($f['status'] ?? '') === 'belum' ? 'selected' : '' ?>>Data belum komplit</option>
+      </select>
+    </div>
     <?= \App\Core\View::partial('partials/tutup_bulan', ['tutupCookie' => 'cf_tutup_bulan', 'tutupMode' => 'range', 'tutupForm' => 'txFilter', 'tutupActive' => !empty($f['tutup']),
         'tutupHint' => 'Tentukan dulu tanggal Dari s.d. Sampai di Filter lanjutan, lalu centang Tutup bulan: daftar terkunci pada rentang itu. Tetap aktif walau aplikasi ditutup, sampai centang dihilangkan.']) ?>
     <details class="collapse-m" style="flex:1 1 100%" <?= (!empty($f['tutup']) || $f['dir'] || $f['party'] || $f['category'] || $f['project'] || $f['from'] || $f['to'] || !empty($f['flagged']) || $includeVoid) ? 'open' : '' ?>>
