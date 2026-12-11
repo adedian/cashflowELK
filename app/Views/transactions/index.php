@@ -15,9 +15,8 @@ $kinds = \App\Models\Lookup::KIND_LABEL;
         <?php foreach ($accounts as $a): ?><option value="<?= (int) $a['id'] ?>" <?= (int) $f['account'] === (int) $a['id'] ? 'selected' : '' ?>><?= e($a['name']) ?></option><?php endforeach; ?>
       </select>
     </div>
-    <div class="field" style="flex:0 0 auto;justify-content:flex-end">
-      <label class="check" title="Periode otomatis: tanggal 1 bulan ini sampai hari ini. Tetap aktif walau aplikasi ditutup, sampai centang dihilangkan."><input type="checkbox" id="tutupBulan" <?= !empty($f['tutup']) ? 'checked' : '' ?>><b>Tutup bulan</b></label>
-    </div>
+    <?= \App\Core\View::partial('partials/tutup_bulan', ['tutupCookie' => 'cf_tutup_bulan', 'tutupMode' => 'range', 'tutupForm' => 'txFilter', 'tutupActive' => !empty($f['tutup']),
+        'tutupHint' => 'Tentukan dulu tanggal Dari s.d. Sampai di Filter lanjutan, lalu centang Tutup bulan: daftar terkunci pada rentang itu. Tetap aktif walau aplikasi ditutup, sampai centang dihilangkan.']) ?>
     <details class="collapse-m" style="flex:1 1 100%" <?= (!empty($f['tutup']) || $f['dir'] || $f['party'] || $f['category'] || $f['project'] || $f['from'] || $f['to'] || !empty($f['flagged']) || $includeVoid) ? 'open' : '' ?>>
     <summary class="btn btn-ghost btn-sm">Filter lanjutan</summary>
     <div class="filters" style="margin-top:12px">

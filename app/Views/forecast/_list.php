@@ -7,7 +7,7 @@ $stTone = ['lunas' => 'pill-green', 'sebagian' => 'pill-yellow', 'belum' => 'pil
   <div class="alert alert-info fc-note">
     <p>Item di bawah adalah rencana/estimasi — <b>tidak memengaruhi saldo atau laporan</b>. Item nonaktif tidak dihitung.
     Setiap bulan dimulai dari saldo akhir bulan sebelumnya; bulan pertama dimulai dari saldo awal.</p>
-    <p class="mb-0 mt-1"><svg class="i i-sm" aria-hidden="true"><use href="#i-swap"/></svg> <b><?= count($links) ?></b> dari <?= (int) $totalItems ?> item tertaut ke <a href="<?= e(url('/debts')) ?>">Hutang</a> / <a href="<?= e(url('/invoices')) ?>">Piutang</a>. Item tertaut statusnya mengikuti pembayaran di sana. Realisasi dicatat lewat menu <a href="<?= e(url('/transactions')) ?>">Transaksi</a> (tombol Realisasikan); hanya sisa yang belum terealisasi yang masuk hitungan saldo proyeksi.</p>
+    <p class="mb-0 mt-1"><svg class="i i-sm" aria-hidden="true"><use href="#i-swap"/></svg> <b><?= (int) ($linkedShown ?? count($links)) ?></b> dari <?= (int) $totalItems ?> item tertaut ke <a href="<?= e(url('/debts')) ?>">Hutang</a> / <a href="<?= e(url('/invoices')) ?>">Piutang</a>. Item tertaut statusnya mengikuti pembayaran di sana. Realisasi dicatat lewat menu <a href="<?= e(url('/transactions')) ?>">Transaksi</a> (tombol Realisasikan); hanya sisa yang belum terealisasi yang masuk hitungan saldo proyeksi.</p>
   </div>
   <aside class="card sa-card" aria-label="Saldo awal proyeksi">
     <div class="sa-k"><svg class="i i-sm" aria-hidden="true"><use href="#i-db"/></svg>Saldo Awal</div>
@@ -15,14 +15,23 @@ $stTone = ['lunas' => 'pill-green', 'sebagian' => 'pill-yellow', 'belum' => 'pil
     <div class="sa-d"><?= $asOf ? 'Saldo rekening bank per ' . e(fmt_date($asOf)) : 'Belum ada transaksi' ?></div>
   </aside>
 </div>
+<?php
+$f = $f ?? []; $filtered = !empty($filtered);
+$histQs = qs_merge(array_filter($f, static fn($v) => $v !== ''), ['riwayat' => $history ? null : '1']);
+?>
+<?php if ($filtered): ?>
+  <div class="fc-result" role="status" aria-live="polite">
+    <span><b><?= (int) $shown ?></b> item cocok dengan filter</span>
+  </div>
+<?php endif; ?>
 <?php if ($closedCount > 0 || $history): ?>
   <div class="fc-history no-print">
     <span class="muted"><?= $history ? 'Menampilkan riwayat: ' . (int) $closedCount . ' item dengan sisa diakhiri ikut tampil (tidak dihitung di saldo proyeksi).' : (int) $closedCount . ' item dengan sisa diakhiri disembunyikan dari daftar (riwayatnya tetap tersimpan).' ?></span>
-    <a class="btn btn-ghost btn-sm" href="<?= e(url('/forecast') . ($history ? '' : '?riwayat=1')) ?>"><?= $history ? 'Sembunyikan riwayat' : 'Tampilkan riwayat' ?></a>
+    <a class="btn btn-ghost btn-sm" href="<?= e(url('/forecast') . ($histQs !== '' ? '?' . $histQs : '')) ?>"><?= $history ? 'Sembunyikan riwayat' : 'Tampilkan riwayat' ?></a>
   </div>
 <?php endif; ?>
 <?php if (!$months): ?>
-  <div class="card"><div class="empty"><svg class="i"><use href="#i-trend"/></svg><p>Belum ada item proyeksi.</p></div></div>
+  <div class="card"><div class="empty"><svg class="i"><use href="#i-trend"/></svg><p><?= $filtered ? 'Tidak ada item proyeksi yang cocok dengan filter.' : 'Belum ada item proyeksi.' ?></p></div></div>
 <?php endif; ?>
 <?php foreach ($months as $ym => $list): [$y, $mo] = explode('-', $ym); $c = $chain[$ym]; ?>
 <section class="card card-flush fc-month">
@@ -68,6 +77,9 @@ $stTone = ['lunas' => 'pill-green', 'sebagian' => 'pill-yellow', 'belum' => 'pil
       <tfoot class="fc-sum">
         <tr class="s-in"><th scope="row" colspan="3">Total Saldo Masuk</th><td class="r num pos c-amt"><?= e(money($c['in'], false)) ?></td><td class="blank"></td><td class="blank" colspan="<?= $cols - 5 ?>"></td></tr>
         <tr class="s-out"><th scope="row" colspan="3">Total Saldo Keluar</th><td class="blank"></td><td class="r num neg c-amt"><?= e(money($c['out'], false)) ?></td><td class="blank" colspan="<?= $cols - 5 ?>"></td></tr>
+        <?php if ($filtered && $ym === array_key_last($months)): ?>
+        <tr class="s-grand"><th scope="row" colspan="3">Total hasil filter · semua bulan <span class="muted">(<?= count($months) ?> bulan, <?= (int) $shown ?> item)</span></th><td class="r num pos c-amt"><?= e(money($sumIn, false)) ?></td><td class="r num neg c-amt"><?= e(money($sumOut, false)) ?></td><td class="blank" colspan="<?= $cols - 5 ?>"></td></tr>
+        <?php endif; ?>
         <tr class="s-end"><th scope="row" colspan="3">Saldo proyeksi akhir <?= e(month_name((int) $mo)) ?></th><td class="r num c-amt<?= bccomp($c['closing'], '0', 2) < 0 ? ' neg' : '' ?>" colspan="2"><?= e(money($c['closing'])) ?></td><td class="blank" colspan="<?= $cols - 5 ?>"></td></tr>
       </tfoot>
     </table>

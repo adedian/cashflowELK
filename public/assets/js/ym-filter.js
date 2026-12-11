@@ -79,5 +79,13 @@
   });
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && isOpen) setOpen(false); });
   apply();
-  window.ELKYm = { apply: apply };
+  /* Bulan yang sedang dipilih (tampil) di daftar: {shown: ["2026-01", ...], total: jumlah bulan bertanggal pada daftar}. Dipakai "Tutup bulan". */
+  function selected() {
+    var all = Array.prototype.filter.call(document.querySelectorAll('.m-sec'), function (s) { return /^m-\d{4}-\d{2}$/.test(s.id); });
+    return {
+      shown: all.filter(function (s) { return !s.hidden; }).map(function (s) { return s.id.slice(2); }),
+      total: all.length
+    };
+  }
+  window.ELKYm = { apply: apply, selected: selected };
 })();

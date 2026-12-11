@@ -42,7 +42,7 @@ final class TransactionController extends Controller
         if (!empty($f['flagged'])) {
             $base['flagged'] = '1';
         }
-        unset($base['tutup']);   // status "Tutup bulan" dibawa cookie, bukan query tautan
+        unset($base['tutup'], $base['tutup_from'], $base['tutup_to']);   // status "Tutup bulan" dibawa cookie, bukan query tautan
         $data = [
             'res' => $res, 'f' => $f, 'sort' => $sort, 'page' => $page, 'pages' => $pages, 'perPage' => self::PER_PAGE,
             'base' => $base, 'isAdmin' => $this->isAdmin(), 'includeVoid' => $includeVoid,
@@ -56,7 +56,7 @@ final class TransactionController extends Controller
             return Response::html(\App\Core\View::partial('transactions/_results', $data));
         }
         $actions = $this->isAdmin() ? '<a class="btn btn-orange" href="' . e(url('/transactions/new')) . '"><svg class="i i-sm"><use href="#i-plus"/></svg>Tambah transaksi</a>' : '';
-        Page::set(['title' => 'Transaksi', 'subtitle' => 'Buku kas semua rekening — cari, filter, dan telusuri', 'actions' => $actions, 'scripts' => ['transactions.js'], 'bodyClass' => 'tx-fit']);
+        Page::set(['title' => 'Transaksi', 'subtitle' => 'Buku kas semua rekening — cari, filter, dan telusuri', 'actions' => $actions, 'scripts' => ['transactions.js', 'tutup.js'], 'bodyClass' => 'tx-fit']);
         return $this->view('transactions/index', $data);
     }
 

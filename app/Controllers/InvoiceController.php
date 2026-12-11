@@ -45,7 +45,7 @@ final class InvoiceController extends Controller
     }
 
     /** @return array{0:string,1:array} [where, params] */
-    private function where(string $kind, string $q, string $status, string $today): array
+    private function where(string $kind, string $q, string $status, string $today, ?array $months = null): array
     {
         $w = ['kind = ?'];
         $p = [$kind];
@@ -53,6 +53,10 @@ final class InvoiceController extends Controller
             $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q) . '%';
             $w[] = '(customer LIKE ? OR project_name LIKE ? OR invoice_no LIKE ? OR description LIKE ? OR note LIKE ? OR pay_ref LIKE ? OR items LIKE ?)';
             array_push($p, $like, $like, $like, $like, $like, $like, $like);
+        }
+        if ($months) {   // "Tutup bulan" (Super Admin): hanya bulan-bulan nota yang ditutup
+            $w[] = "DATE_FORMAT(invoice_date, '%Y-%m') IN (" . implode(',', array_fill(0, count($months), '?')) . ')';
+            array_push($p, ...$months);
         }
         switch ($status) {
             case 'open': $w[] = 'paid_known = 1 AND amount - paid > 0.004'; break;
@@ -69,7 +73,10 @@ final class InvoiceController extends Controller
         $q = mb_substr($this->req->str('q'), 0, 100);
         $status = in_array($this->req->str('status'), ['open', 'paid', 'unknown', 'late'], true) ? $this->req->str('status') : '';
         $today = ReminderService::today();
-        [$where, $p] = $this->where($kind, $q, $status, $today);
+        // "Tutup bulan" (hanya Super Admin; cookie, bertahan sampai centangnya dihilangkan): daftar dan kartu ringkasan terkunci pada
+        // bulan-bulan nota yang dipilih di filter Bulan saat dicentang ($tutup = daftar "YYYY-MM" atau null).
+        $tutup = $this->isAdmin() ? Filters::tutupMonths(Filters::TUTUP_PIUTANG_COOKIE) : null;
+        [$where, $p] = $this->where($kind, $q, $status, $today, $tutup);
         $total = (int) Db::val('SELECT COUNT(*) FROM invoices' . $where, $p);
         $pages = 1;   // tampilan per bulan: semua baris yang cocok, dikelompokkan di view
         $page = 1;
@@ -87,7 +94,7 @@ final class InvoiceController extends Controller
         $fids = array_filter(array_map(static fn($r) => $r['forecast_item_id'], $rows));
         $proofs = TxLinkService::bankProofs($rows);
         $data = ['proofs' => $proofs, 'rows' => $rows, 'tot' => $tot, 'q' => $q, 'status' => $status, 'kind' => $kind, 'isAdmin' => $this->isAdmin(), 'today' => $today,
-            'page' => $page, 'pages' => $pages, 'total' => $total, 'links' => LinkService::info($fids)];
+            'page' => $page, 'pages' => $pages, 'total' => $total, 'links' => LinkService::info($fids), 'tutup' => $tutup];
         if ($this->req->str('partial') === '1') {
             $this->releaseSession();
             return Response::html(\App\Core\View::partial('invoices/_list', $data));
@@ -98,7 +105,7 @@ final class InvoiceController extends Controller
         foreach (self::KINDS as $k => $label) {
             $tabs[] = ['href' => url('/invoices?kind=' . $k), 'label' => $label, 'active' => $k === $kind];
         }
-        Page::set(['title' => 'Piutang', 'subtitle' => $kind === 'lampu' ? 'Rekap piutang penjualan lampu (tidak memengaruhi saldo kas)' : 'Register invoice & pembayaran proyek (tidak memengaruhi saldo kas)', 'actions' => $actions, 'tabs' => $tabs, 'scripts' => ['ym-filter.js', 'invoices.js'], 'bodyClass' => 'm-fit']);
+        Page::set(['title' => 'Piutang', 'subtitle' => $kind === 'lampu' ? 'Rekap piutang penjualan lampu (tidak memengaruhi saldo kas)' : 'Register invoice & pembayaran proyek (tidak memengaruhi saldo kas)', 'actions' => $actions, 'tabs' => $tabs, 'scripts' => ['ym-filter.js', 'invoices.js', 'tutup.js'], 'bodyClass' => 'm-fit']);
         return $this->view('invoices/index', $data);
     }
 
