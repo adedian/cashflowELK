@@ -8,6 +8,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Page;
 use App\Core\Response;
+use App\Models\Lookup;
 use App\Services\Audit;
 use App\Services\Filters;
 use App\Services\LinkService;
@@ -31,11 +32,22 @@ final class InvoiceController extends Controller
         return ($this->user()['role'] ?? '') === 'super_admin';
     }
 
-    private function requireAdmin(): void
+    /** Hak akses per jenis piutang: modul invoice_proyek / invoice_lampu, aksi view|create|edit|delete. */
+    private function canKind(string $kind, string $act): bool
     {
-        if (!$this->isAdmin()) {
-            throw new HttpException('Anda tidak memiliki hak akses untuk tindakan ini.', 403);
-        }
+        return $this->can('invoice_' . (isset(self::KINDS[$kind]) ? $kind : 'proyek') . '.' . $act);
+    }
+
+    private function needKind(string $kind, string $act): void
+    {
+        $this->need('invoice_' . (isset(self::KINDS[$kind]) ? $kind : 'proyek') . '.' . $act);
+    }
+
+    /** Jenis piutang tersimpan untuk id ini ('proyek' bila tidak ada, agar pesan "tidak ditemukan" tetap dari alur biasa). */
+    private function kindOf(string $id): string
+    {
+        $k = ctype_digit($id) ? (string) Db::val('SELECT kind FROM invoices WHERE id = ?', [(int) $id]) : '';
+        return isset(self::KINDS[$k]) ? $k : 'proyek';
     }
 
     private function kind(?string $v = null): string
@@ -51,18 +63,26 @@ final class InvoiceController extends Controller
         $p = [$kind];
         if ($q !== '') {
             $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q) . '%';
-            $w[] = '(customer LIKE ? OR project_name LIKE ? OR invoice_no LIKE ? OR description LIKE ? OR note LIKE ? OR pay_ref LIKE ? OR items LIKE ?)';
-            array_push($p, $like, $like, $like, $like, $like, $like, $like);
+            $w[] = '(customer LIKE ? OR project_name LIKE ? OR invoice_no LIKE ? OR description LIKE ? OR note LIKE ? OR pay_ref LIKE ? OR items LIKE ? OR proforma_no LIKE ? OR tax_no LIKE ?)';
+            array_push($p, $like, $like, $like, $like, $like, $like, $like, $like, $like);
+        }
+        if ($months) {   // "Tutup bulan": hanya bulan invoice yang ditutup (rentang tanggal, bukan DATE_FORMAT, agar aman dari bentrok collation)
+            $parts = [];
+            foreach ($months as $m) {
+                $parts[] = '(invoice_date >= ? AND invoice_date < ?)';
+                array_push($p, $m . '-01', date('Y-m-d', (int) strtotime($m . '-01 +1 month')));
+            }
+            $w[] = '(' . implode(' OR ', $parts) . ')';
         }
         if ($months) {   // "Tutup bulan" (Super Admin): hanya bulan-bulan nota yang ditutup
             $w[] = "DATE_FORMAT(invoice_date, '%Y-%m') IN (" . implode(',', array_fill(0, count($months), '?')) . ')';
             array_push($p, ...$months);
         }
         switch ($status) {
-            case 'open': $w[] = 'paid_known = 1 AND amount - paid > 0.004'; break;
-            case 'paid': $w[] = 'paid_known = 1 AND amount - paid <= 0.004'; break;
+            case 'open': $w[] = 'paid_known = 1 AND amount - paid > 499.99'; break;
+            case 'paid': $w[] = 'paid_known = 1 AND amount - paid <= 499.99'; break;
             case 'unknown': $w[] = 'paid_known = 0'; break;
-            case 'late': $w[] = 'paid_known = 1 AND amount - paid > 0.004 AND due_date IS NOT NULL AND due_date < ?'; $p[] = $today; break;
+            case 'late': $w[] = 'paid_known = 1 AND amount - paid > 499.99 AND due_date IS NOT NULL AND due_date < ?'; $p[] = $today; break;
         }
         return [' WHERE ' . implode(' AND ', $w), $p];
     }
@@ -70,42 +90,55 @@ final class InvoiceController extends Controller
     public function index(): Response
     {
         $kind = $this->kind();
+        if (!$this->canKind($kind, 'view')) {   // tab yang tidak boleh dilihat: arahkan ke jenis pertama yang boleh
+            foreach (array_keys(self::KINDS) as $k) {
+                if ($this->canKind($k, 'view')) {
+                    return $this->redirect('/invoices?kind=' . $k);
+                }
+            }
+            throw new HttpException('Anda tidak memiliki hak akses untuk tindakan ini.', 403);
+        }
         $q = mb_substr($this->req->str('q'), 0, 100);
         $status = in_array($this->req->str('status'), ['open', 'paid', 'unknown', 'late'], true) ? $this->req->str('status') : '';
         $today = ReminderService::today();
-        // "Tutup bulan" (hanya Super Admin; cookie, bertahan sampai centangnya dihilangkan): daftar dan kartu ringkasan terkunci pada
-        // bulan-bulan nota yang dipilih di filter Bulan saat dicentang ($tutup = daftar "YYYY-MM" atau null).
-        $tutup = $this->isAdmin() ? Filters::tutupMonths(Filters::TUTUP_PIUTANG_COOKIE) : null;
+        // "Tutup bulan" (Piutang Proyek, hanya Super Admin): daftar & kartu ringkasan terkunci pada bulan yang dipilih di filter Bulan
+        $tutup = $kind === 'proyek' && is_admin() ? Filters::tutupMonths(Filters::TUTUP_PIUTANG_COOKIE) : null;
         [$where, $p] = $this->where($kind, $q, $status, $today, $tutup);
         $total = (int) Db::val('SELECT COUNT(*) FROM invoices' . $where, $p);
-        $pages = 1;   // tampilan per bulan: semua baris yang cocok, dikelompokkan di view
-        $page = 1;
-        $rows = Db::all('SELECT * FROM invoices' . $where . ' ORDER BY (invoice_date IS NULL), invoice_date DESC, id DESC LIMIT 5000', $p);
+        $byMonth = $kind === 'proyek';   // Piutang Proyek: dikelompokkan per bulan di view, semua baris yang cocok (tanpa halaman)
+        $perPage = $byMonth ? 5000 : self::PER_PAGE;
+        $pages = max(1, (int) ceil($total / $perPage));
+        $page = min(max(1, $this->req->int('page', 1)), $pages);
+        $rows = Db::all('SELECT * FROM invoices' . $where . ' ORDER BY (invoice_date IS NULL), invoice_date DESC, id DESC LIMIT ' . $perPage . ' OFFSET ' . (($page - 1) * $perPage), $p);
         $tot = Db::one(
             'SELECT COALESCE(SUM(amount),0) a,
                     COALESCE(SUM(CASE WHEN paid_known = 1 THEN paid ELSE 0 END),0) p,
-                    COALESCE(SUM(CASE WHEN paid_known = 1 THEN GREATEST(amount - paid, 0) ELSE 0 END),0) o,
+                    COALESCE(SUM(CASE WHEN paid_known = 1 AND amount - paid > 499.99 THEN amount - paid ELSE 0 END),0) o,
                     COALESCE(SUM(paid_known = 0),0) un, COALESCE(SUM(CASE WHEN paid_known = 0 THEN amount ELSE 0 END),0) ua,
-                    COALESCE(SUM(paid_known = 1 AND amount - paid > 0.004 AND due_date IS NOT NULL AND due_date < ?),0) late_n,
-                    COALESCE(SUM(CASE WHEN paid_known = 1 AND amount - paid > 0.004 AND due_date IS NOT NULL AND due_date < ? THEN amount - paid ELSE 0 END),0) late_a
+                    COALESCE(SUM(paid_known = 1 AND amount - paid > 499.99 AND due_date IS NOT NULL AND due_date < ?),0) late_n,
+                    COALESCE(SUM(CASE WHEN paid_known = 1 AND amount - paid > 499.99 AND due_date IS NOT NULL AND due_date < ? THEN amount - paid ELSE 0 END),0) late_a
              FROM invoices' . $where,
             array_merge([$today, $today], $p)
         );
         $fids = array_filter(array_map(static fn($r) => $r['forecast_item_id'], $rows));
         $proofs = TxLinkService::bankProofs($rows);
-        $data = ['proofs' => $proofs, 'rows' => $rows, 'tot' => $tot, 'q' => $q, 'status' => $status, 'kind' => $kind, 'isAdmin' => $this->isAdmin(), 'today' => $today,
-            'page' => $page, 'pages' => $pages, 'total' => $total, 'links' => LinkService::info($fids), 'tutup' => $tutup];
+        $data = ['tutup' => $tutup, 'proofs' => $proofs, 'rows' => $rows, 'tot' => $tot, 'q' => $q, 'status' => $status, 'kind' => $kind, 'isAdmin' => $this->canKind($kind, 'edit'), 'canPay' => $this->can('transactions.create'), 'today' => $today,
+            'page' => $page, 'pages' => $pages, 'total' => $total, 'links' => LinkService::info($fids)];
         if ($this->req->str('partial') === '1') {
             $this->releaseSession();
             return Response::html(\App\Core\View::partial('invoices/_list', $data));
         }
-        $actions = export_button('piutang', ['kind' => $kind, 'q' => $q, 'status' => $status], 'btn btn-light')
-            . ($this->isAdmin() ? '<a class="btn btn-orange" href="' . e(url('/invoices/new?kind=' . $kind)) . '"><svg class="i i-sm"><use href="#i-plus"/></svg>Tambah ' . ($kind === 'lampu' ? 'piutang lampu' : 'invoice') . '</a>' : '');
+        $actions = export_button('piutang', ['kind' => $kind, 'q' => $q, 'status' => $status], 'btn btn-light') . export_button('kartu_piutang', ['kind' => $kind, 'q' => $q, 'status' => $status], 'btn btn-light', 'Cetak Kartu')
+            . ($this->canKind($kind, 'create') ? '<a class="btn btn-orange" href="' . e(url('/invoices/new?kind=' . $kind)) . '"><svg class="i i-sm"><use href="#i-plus"/></svg>Tambah ' . ($kind === 'lampu' ? 'piutang lampu' : 'invoice') . '</a>' : '');
         $tabs = [];
         foreach (self::KINDS as $k => $label) {
-            $tabs[] = ['href' => url('/invoices?kind=' . $k), 'label' => $label, 'active' => $k === $kind];
+            if ($this->canKind($k, 'view')) {
+                $tabs[] = ['href' => url('/invoices?kind=' . $k), 'label' => $label, 'active' => $k === $kind];
+            }
         }
-        Page::set(['title' => 'Piutang', 'subtitle' => $kind === 'lampu' ? 'Rekap piutang penjualan lampu (tidak memengaruhi saldo kas)' : 'Register invoice & pembayaran proyek (tidak memengaruhi saldo kas)', 'actions' => $actions, 'tabs' => $tabs, 'scripts' => ['ym-filter.js', 'invoices.js', 'tutup.js'], 'bodyClass' => 'm-fit']);
+        Page::set(['title' => 'Piutang', 'subtitle' => $kind === 'lampu' ? 'Rekap piutang penjualan lampu (tidak memengaruhi saldo kas)' : 'Register invoice & pembayaran proyek (tidak memengaruhi saldo kas)', 'actions' => $actions, 'tabs' => $tabs,
+            'scripts' => $kind === 'proyek' ? ['ym-filter.js', 'invoices.js', 'tutup.js'] : ['invoices.js'],
+            'bodyClass' => $kind === 'proyek' ? 'm-fit' : 'inv-fit']);
         return $this->view('invoices/index', $data);
     }
 
@@ -116,10 +149,12 @@ final class InvoiceController extends Controller
             $this->flash('warn', 'Piutang tersebut tidak ditemukan.');
             return $this->redirect('/invoices');
         }
+        $this->needKind((string) $r['kind'], 'view');
+        $canEdit = $this->canKind((string) $r['kind'], 'edit');
         $link = $r['forecast_item_id'] ? (LinkService::info([(int) $r['forecast_item_id']])[(int) $r['forecast_item_id']] ?? null) : null;
         $fc = $r['forecast_item_id'] ? Db::one('SELECT id, description, expected_date, amount, paid_at FROM forecast_items WHERE id = ?', [(int) $r['forecast_item_id']]) : null;
         $cand = [];
-        if ($this->isAdmin() && !$fc) {
+        if ($canEdit && !$fc) {
             $cand = Db::all("SELECT f.id, f.description, f.expected_date, f.amount FROM forecast_items f WHERE f.direction = 'in' AND f.is_active = 1 AND f.id NOT IN (SELECT forecast_item_id FROM debts WHERE forecast_item_id IS NOT NULL) AND f.id NOT IN (SELECT forecast_item_id FROM invoices WHERE forecast_item_id IS NOT NULL) ORDER BY (f.expected_date IS NULL), f.expected_date, f.id LIMIT 200");
         }
         $pays = Db::all(
@@ -129,9 +164,9 @@ final class InvoiceController extends Controller
             [(int) $r['id']]
         );
         $actions = '<a class="btn btn-light" href="' . e(url('/invoices?kind=' . $r['kind'])) . '">Kembali</a>'
-            . ($this->isAdmin() ? '<a class="btn btn-orange" href="' . e(url('/invoices/new?kind=' . $r['kind'])) . '"><svg class="i i-sm"><use href="#i-plus"/></svg> Tambah ' . ($r['kind'] === 'lampu' ? 'piutang lampu' : 'invoice') . '</a>' : '');
+            . ($this->canKind((string) $r['kind'], 'create') ? '<a class="btn btn-orange" href="' . e(url('/invoices/new?kind=' . $r['kind'])) . '"><svg class="i i-sm"><use href="#i-plus"/></svg> Tambah ' . ($r['kind'] === 'lampu' ? 'piutang lampu' : 'invoice') . '</a>' : '');
         Page::set(['title' => 'Detail piutang', 'subtitle' => $r['customer'], 'actions' => $actions, 'tabs' => [['href' => url('/invoices?kind=' . $r['kind']), 'label' => '‹ ' . self::KINDS[$r['kind']], 'active' => false]]]);
-        return $this->view('invoices/show', ['r' => $r, 'link' => $link, 'fc' => $fc, 'cand' => $cand, 'pays' => $pays, 'proof' => $r['kind'] === 'proyek' ? (TxLinkService::bankProofs([$r])[(int) $r['id']] ?? null) : null, 'isAdmin' => $this->isAdmin(), 'today' => ReminderService::today()]);
+        return $this->view('invoices/show', ['r' => $r, 'link' => $link, 'fc' => $fc, 'cand' => $cand, 'pays' => $pays, 'proof' => $r['kind'] === 'proyek' ? (TxLinkService::bankProofs([$r])[(int) $r['id']] ?? null) : null, 'isAdmin' => $canEdit, 'canDelete' => $this->canKind((string) $r['kind'], 'delete'), 'canPay' => $this->can('transactions.create'), 'today' => ReminderService::today()]);
     }
 
     private function form(array $t, array $errors, ?int $id, string $kind, int $status = 200): Response
@@ -139,9 +174,10 @@ final class InvoiceController extends Controller
         $lampu = $kind === 'lampu';
         Page::set(['title' => $id ? 'Ubah piutang' : 'Tambah ' . ($lampu ? 'piutang lampu' : 'invoice'),
             'subtitle' => $lampu ? 'Total piutang = Σ Qty × Harga satuan; Tgl. jatuh tempo = Tgl. nota + jumlah hari' : 'Sisa dihitung otomatis: nominal − dibayar',
-            'scripts' => $lampu ? ['invoice-form.js'] : []]);
+            'scripts' => $lampu ? ['invoice-form.js'] : ['invoices.js']]);
         $r = $this->view('invoices/form', ['t' => $t, 'errors' => $errors, 'id' => $id, 'kind' => $kind,
             'parties' => PartyService::options((string) ($t['customer'] ?? '')),
+            'projects' => array_column(Lookup::projects(), 'name'),
             'items' => $lampu ? self::itemsOf($t) : [],
             'payTxs' => $lampu ? self::payTxOptions((int) ($t['pay_tx_id'] ?? 0)) : []]);
         $r->status = $status;
@@ -149,15 +185,53 @@ final class InvoiceController extends Controller
     }
 
     /**
-     * Rincian barang Piutang Lampu dari baris tersimpan (kolom JSON `items`) atau dari isian formulir (item_name[]/item_qty[]/item_price[]).
-     * @return list<array{name:string,qty:string,price:string,subtotal:string}>
+     * Diskon per baris barang: "10%" (persen dari Qty × harga) atau nominal rupiah ("50.000"). Kosong = tanpa diskon.
+     * @return array{0:string,1:string,2:?string} [teks tersimpan ("10%" / "50000.00" / ""), nominal diskon (sen), pesan galat]
+     */
+    public static function parseDiscount(string $raw, string $gross): array
+    {
+        $raw = trim($raw);
+        if ($raw === '') {
+            return ['', '0.00', null];
+        }
+        if (substr($raw, -1) === '%') {
+            $pc = parse_amount(trim(substr($raw, 0, -1)));
+            if ($pc === null || bccomp($pc, '100', 2) > 0) {
+                return ['', '0.00', 'diskon persen harus 0–100% (mis. 10%).'];
+            }
+            $amt = bcadd(bcdiv(bcmul($gross, $pc, 6), '100', 6), '0.005', 2);
+            return [rtrim(rtrim($pc, '0'), '.') . '%', $amt, null];
+        }
+        $amt = parse_amount($raw);
+        if ($amt === null) {
+            return ['', '0.00', 'diskon tidak valid (isi nominal rupiah, atau persen seperti 10%).'];
+        }
+        if (bccomp($amt, $gross, 2) > 0) {
+            return ['', '0.00', 'diskon melebihi jumlah (Qty × harga satuan = ' . money($gross, false) . ').'];
+        }
+        return [$amt, $amt, null];
+    }
+
+    /** Teks diskon untuk tampilan: "10%" atau "Rp 50.000"; kosong bila tanpa diskon. */
+    public static function discountLabel(array $it): string
+    {
+        $d = (string) ($it['disc'] ?? '');
+        if ($d === '' || bccomp((string) ($it['disc_amt'] ?? '0'), '0', 2) <= 0) {
+            return '';
+        }
+        return substr($d, -1) === '%' ? str_replace('.', ',', $d) : 'Rp ' . money($d, false);
+    }
+
+    /**
+     * Rincian barang Piutang Lampu dari baris tersimpan (kolom JSON `items`) atau dari isian formulir (item_name[]/item_qty[]/item_price[]/item_disc[]).
+     * @return list<array{name:string,qty:string,price:string,disc?:string,disc_amt?:string,subtotal:string}>
      */
     public static function itemsOf(array $t): array
     {
         if (isset($t['item_name']) && is_array($t['item_name'])) {
             $out = [];
             foreach ($t['item_name'] as $i => $n) {
-                $out[] = ['name' => (string) $n, 'qty' => (string) ($t['item_qty'][$i] ?? ''), 'price' => (string) ($t['item_price'][$i] ?? ''), 'subtotal' => ''];
+                $out[] = ['name' => (string) $n, 'qty' => (string) ($t['item_qty'][$i] ?? ''), 'price' => (string) ($t['item_price'][$i] ?? ''), 'disc' => (string) ($t['item_disc'][$i] ?? ''), 'subtotal' => ''];
             }
             return $out;
         }
@@ -197,8 +271,8 @@ final class InvoiceController extends Controller
 
     public function create(): Response
     {
-        $this->requireAdmin();
         $kind = $this->kind();
+        $this->needKind($kind, 'create');
         $t = ['invoice_date' => date('Y-m-d'), 'paid_known' => 1];
         if ($kind === 'lampu') {
             $t += ['invoice_no' => self::nextSj(), 'due_days' => 30];
@@ -208,8 +282,8 @@ final class InvoiceController extends Controller
 
     public function edit(string $id): Response
     {
-        $this->requireAdmin();
         $r = $this->find((int) $id);
+        $this->needKind((string) $r['kind'], 'edit');
         return $this->form($r, [], (int) $id, $r['kind']);
     }
 
@@ -235,6 +309,10 @@ final class InvoiceController extends Controller
             $raw = trim((string) ($in[$k] ?? ''));
             $d[$k] = $raw === '' ? null : Filters::date($raw);
             if ($raw !== '' && $d[$k] === null) { $e[$k] = $label . ' tidak valid.'; }
+        }
+        if ($kind === 'proyek' && $d['due_date'] === null && !isset($e['due_date']) && ($existing === null || $existing['due_date'] !== null)) {
+            // jatuh tempo wajib untuk data baru (agar masuk Proyeksi); data lama tanpa jatuh tempo boleh tetap kosong
+            $e['due_date'] = 'Tgl. jatuh tempo wajib diisi.';
         }
         $d['due_note'] = mb_substr(trim((string) ($in['due_note'] ?? '')), 0, 30) ?: null;
         $d['salesperson'] = mb_substr(trim((string) ($in['salesperson'] ?? '')), 0, 40) ?: null;
@@ -338,15 +416,22 @@ final class InvoiceController extends Controller
             $n = mb_substr(trim((string) preg_replace('/\s+/', ' ', (string) $n)), 0, 160);
             $qRaw = trim((string) ($in['item_qty'][$i] ?? ''));
             $pRaw = trim((string) ($in['item_price'][$i] ?? ''));
-            if ($n === '' && $qRaw === '' && $pRaw === '') { continue; }
+            $dRaw = trim((string) ($in['item_disc'][$i] ?? ''));
+            if ($n === '' && $qRaw === '' && $pRaw === '' && $dRaw === '') { continue; }
             $qty = parse_amount($qRaw);
             $price = parse_amount($pRaw);
             if ($n === '' || $qty === null || bccomp($qty, '0', 2) <= 0 || $price === null) {
                 $e['items'] = 'Baris barang ke-' . ($i + 1) . ' belum lengkap: isi nama barang, Qty (> 0), dan harga satuan.';
                 continue;
             }
-            $sub = bcadd(bcmul($qty, $price, 4), '0.005', 2);   // pembulatan ke sen terdekat
-            $items[] = ['name' => $n, 'qty' => $qty, 'price' => $price, 'subtotal' => $sub];
+            $gross = bcadd(bcmul($qty, $price, 4), '0.005', 2);   // pembulatan ke sen terdekat
+            [$disc, $dAmt, $dErr] = self::parseDiscount($dRaw, $gross);
+            if ($dErr !== null) {
+                $e['items'] = 'Baris barang ke-' . ($i + 1) . ': ' . $dErr;
+                continue;
+            }
+            $sub = bcsub($gross, $dAmt, 2);
+            $items[] = ['name' => $n, 'qty' => $qty, 'price' => $price, 'disc' => $disc, 'disc_amt' => $dAmt, 'subtotal' => $sub];
             $sum = bcadd($sum, $sub, 2);
         }
         if (count($items) > 100) { $e['items'] = 'Maksimal 100 baris barang per surat jalan.'; }
@@ -381,8 +466,8 @@ final class InvoiceController extends Controller
 
     public function store(): Response
     {
-        $this->requireAdmin();
         $kind = $this->kind((string) ($this->req->post['kind'] ?? ''));
+        $this->needKind($kind, 'create');
         [$d, $e] = $this->validate($this->req->post, $kind);
         if ($e) { return $this->form($this->req->post, $e, null, $kind, 422); }
         $newId = (int) Db::tx(function () use ($d) {
@@ -399,9 +484,8 @@ final class InvoiceController extends Controller
 
     public function update(string $id): Response
     {
-        $this->requireAdmin();
         $old = $this->find((int) $id);
-        $hadDue = $old['due_date'] !== null;
+        $this->needKind((string) $old['kind'], 'edit');
         [$d, $e] = $this->validate($this->req->post, $old['kind'], $old);
         if ($e) { return $this->form($this->req->post + ['id' => $id, 'pay_ref' => $old['pay_ref'], 'due_note' => $old['due_note'], 'due_date' => $old['due_date']], $e, (int) $id, $old['kind'], 422); }
         unset($d['kind']);
@@ -412,15 +496,55 @@ final class InvoiceController extends Controller
             Version::bump('invoices');
         });
         LinkService::autoLink();
-        if (!$hadDue) { LinkService::ensureForecastForInvoice((int) $id); }
+        LinkService::ensureForecastForInvoice((int) $id);   // tak berbuat apa-apa bila sudah tertaut / belum memenuhi syarat
         $this->flash('success', 'Perubahan tersimpan.');
         return $this->redirect('/invoices/' . (int) $id);
     }
 
+    /**
+     * Tombol "Ubah" di daftar Piutang Proyek: No. Proforma Invoice dan Faktur Pajak (nomor/nama + tanggal).
+     * Hanya empat kolom dokumen ini yang diubah; nominal, pembayaran, dan Proyeksi tidak tersentuh.
+     */
+    public function updateDocs(string $id): Response
+    {
+        $old = $this->find((int) $id);
+        $this->needKind((string) $old['kind'], 'edit');
+        // kembali ke daftar dengan filter & halaman yang sama (hanya kunci yang dikenal)
+        $back = ['kind' => $old['kind']];
+        foreach (['q', 'status', 'page'] as $k) {
+            $v = $this->req->post[$k] ?? '';
+            if (is_string($v) && $v !== '') { $back[$k] = $v; }
+        }
+        $to = '/invoices?' . http_build_query($back);
+        if ($old['kind'] !== 'proyek') {
+            $this->flash('warn', 'Proforma Invoice dan Faktur Pajak hanya dicatat pada Piutang Proyek.');
+            return $this->redirect($to);
+        }
+        $d = [];
+        foreach (['proforma_no' => 80, 'tax_no' => 100] as $k => $max) {
+            $d[$k] = mb_substr(trim($this->req->str($k)), 0, $max) ?: null;
+        }
+        foreach (['proforma_date' => 'Tanggal Proforma Invoice', 'tax_date' => 'Tanggal Faktur Pajak'] as $k => $label) {
+            $raw = trim($this->req->str($k));
+            $d[$k] = $raw === '' ? null : Filters::date($raw);
+            if ($raw !== '' && $d[$k] === null) {
+                $this->flash('error', $label . ' tidak valid. Perubahan tidak disimpan.');
+                return $this->redirect($to);
+            }
+        }
+        Db::tx(function () use ($id, $d, $old) {
+            Db::update('invoices', (int) $id, $d);
+            Audit::log('invoice_update', 'invoice', (string) $id, 'Ubah proforma / faktur pajak ' . ($old['invoice_no'] ?? '') . ' ' . $old['customer'], array_intersect_key($old, $d), $d);
+            Version::bump('invoices');
+        });
+        $this->flash('success', 'Proforma Invoice & Faktur Pajak ' . ($old['invoice_no'] ?: ($d['proforma_no'] ?: $old['customer'])) . ' tersimpan.');
+        return $this->redirect($to);
+    }
+
     public function delete(string $id): Response
     {
-        $this->requireAdmin();
         $old = $this->find((int) $id);
+        $this->needKind((string) $old['kind'], 'delete');
         if (Db::val('SELECT id FROM invoice_payments WHERE invoice_id = ? LIMIT 1', [(int) $id])) {
             $this->flash('error', 'Piutang ini punya penerimaan yang tercatat lewat menu Transaksi, sehingga tidak dapat dihapus. Lepaskan tautan penerimaannya di transaksi terkait lebih dulu.');
             return $this->redirect('/invoices/' . (int) $id);
@@ -437,7 +561,7 @@ final class InvoiceController extends Controller
 
     public function linkForecast(string $id): Response
     {
-        $this->requireAdmin();
+        $this->needKind($this->kindOf($id), 'edit');
         try {
             LinkService::linkInvoice((int) $id, $this->req->int('forecast_id'));
             $this->flash('success', 'Piutang ditautkan ke item Proyeksi.');
@@ -449,7 +573,7 @@ final class InvoiceController extends Controller
 
     public function unlinkForecast(string $id): Response
     {
-        $this->requireAdmin();
+        $this->needKind($this->kindOf($id), 'edit');
         try {
             LinkService::unlinkInvoice((int) $id);
             $this->flash('success', 'Tautan ke Proyeksi dilepas.');
@@ -462,8 +586,8 @@ final class InvoiceController extends Controller
     /** Tautkan manual ke transaksi Mutasi Masuk (ID) atau lepas (ID kosong). Tidak membuat/mengubah transaksi. */
     public function linkTx(string $id): Response
     {
-        $this->requireAdmin();
         $inv = $this->find((int) $id);
+        $this->needKind((string) $inv['kind'], 'edit');
         $raw = trim($this->req->str('tx_id'));
         try {
             if ($raw === '') {

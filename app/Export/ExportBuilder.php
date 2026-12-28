@@ -21,6 +21,7 @@ final class ExportBuilder
         'transaksi' => 'Mutasi Bank',
         'rekening' => 'Rekening & Limit',
         'piutang' => 'Piutang',
+        'kartu_piutang' => 'Kartu Piutang',
         'hutang' => 'Hutang',
         'proyeksi' => 'Proyeksi Cashflow',
         'laporan' => 'Laporan',
@@ -49,7 +50,7 @@ final class ExportBuilder
         if (count($ids) > 200) {
             throw new HttpException('Maksimal 200 bukti sekali cetak.', 422);
         }
-        $rows = Db::all('SELECT t.*, u.full_name AS created_name FROM transactions t LEFT JOIN users u ON u.id = t.created_by WHERE t.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') AND t.voided_at IS NULL ORDER BY t.tx_date, t.seq, t.id', $ids);
+        $rows = Db::all('SELECT t.* FROM transactions t WHERE t.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') AND t.voided_at IS NULL ORDER BY t.tx_date, t.seq, t.id', $ids);
         if (!$rows) {
             throw new HttpException('Transaksi yang dipilih tidak ditemukan atau sudah dibatalkan.', 422);
         }
@@ -102,6 +103,9 @@ final class ExportBuilder
                 }
                 $net = bcadd($net, bcsub((string) $g['debit'], (string) $g['credit'], 2), 2);
                 $note = trim((string) ($g['note'] ?? ''));
+                foreach (\App\Services\TransactionService::lines($g) as $l) {
+                    if (($ln = trim((string) ($l['note'] ?? ''))) !== '' && !in_array($ln, $notes, true)) { $notes[] = $ln; }
+                }
                 $party = self::partyLine($isAdmin ? (string) ($g['counterparty_detail'] ?? '') : '', (string) ($g['counterparty'] ?? ''));
                 if ($note !== '' && !in_array($note, $notes, true)) { $notes[] = $note; }
                 if ($party !== '' && !in_array($party, $parties, true)) { $parties[] = $party; }
@@ -118,7 +122,7 @@ final class ExportBuilder
                 'account' => trim((string) ($accName[$t['account_id']] ?? '')),   // rekening perusahaan: dicetak di atas kotak (di luar kotak)
                 // bukti memuat REKENING + PIHAK ("BCA 0886249823 - Gusti Ferdiansyah"); rekening hanya terlihat Super Admin, selain itu / bila kosong tetap nama pihak
                 'party' => implode(' / ', $parties),
-                'by' => (string) ($t['created_name'] ?? ''),   // "Dibuat oleh" = pembuat transaksi (seperti Sistem Stok), bukan pencetak
+                'by' => (string) ($user['full_name'] ?? ''),   // "Dicetak oleh" = pengguna yang sedang mencetak (sama dengan Cashflow HME)
                 'lines' => $lines,
                 'total' => $total,
                 'note' => implode("
@@ -133,7 +137,7 @@ final class ExportBuilder
     private static function partyLine(string $detail, string $name): string
     {
         $name = trim($name);
-        $acct = trim((string) preg_replace('/\s+a\.n\.\s.*$/iu', '', trim($detail)));
+        $acct = trim($detail) !== '' ? cp_label($detail) : '';
         if ($acct === '') {
             return $name;
         }
@@ -155,6 +159,7 @@ final class ExportBuilder
             'laporan' => self::report($d, $req),
             'rekening' => self::accounts($d),
             'piutang' => self::invoices($d, $req),
+            'kartu_piutang' => self::kartuPiutang($d, $req),
             'hutang' => self::debts($d, $req),
             'proyeksi' => self::forecast($d, $req),
             default => self::dashboard($d, $req),
@@ -244,8 +249,9 @@ final class ExportBuilder
         $s->paper = 'legal';
         $s->widths([2.71, 12.57, 11.71, 40.29, 26.0, 44.71, 44.71, 21.71, 21.71, 21.71, 21.86, 24.29]);
         $s->set(1, 2, $doc->company . ' — Mutasi Bank', ['size' => 14, 'bold' => true])->merge(1, 2, 1, 12)->height(1, 21);
-        $subset = !empty($f['party']) || !empty($f['category']) || !empty($f['project']) || !empty($f['kind']) || !empty($f['dir']) || !empty($f['q']) || !empty($f['flagged']);
+        $subset = !empty($f['party']) || !empty($f['category']) || !empty($f['project']) || !empty($f['kind']) || !empty($f['dir']) || !empty($f['q']) || !empty($f['flagged']) || !empty($f['status']);
         $extra = [];
+        if (!empty($f['status'])) { $extra[] = $f['status'] === 'belum' ? 'hanya data belum komplit' : 'hanya data komplit'; }
         if (!empty($f['party'])) { $extra[] = 'rekening lawan "' . $f['party'] . '"'; }
         if (!empty($f['category'])) { $extra[] = 'kategori "' . (string) Db::val('SELECT name FROM categories WHERE id = ?', [(int) $f['category']]) . '"'; }
         if (!empty($f['project'])) { $extra[] = 'proyek "' . (string) Db::val('SELECT name FROM projects WHERE id = ?', [(int) $f['project']]) . '"'; }
@@ -268,7 +274,7 @@ final class ExportBuilder
         if ($subset) {
             $run = '0.00';
             foreach ($rows as &$rw) {
-                $run = bcadd($run, $liab ? bcsub((string) $rw['credit'], (string) $rw['debit'], 2) : bcsub((string) $rw['debit'], (string) $rw['credit'], 2), 2);
+                $run = bcadd($run, bcsub((string) $rw['debit'], (string) $rw['credit'], 2), 2);   // saldo tampil: debit +, kredit − (pinjaman = −pemakaian)
                 $rw['running'] = $run;
             }
             unset($rw);
@@ -285,7 +291,7 @@ final class ExportBuilder
             $ym = substr((string) $t['tx_date'], 0, 7);
             if ($ym !== $month) {
                 $month = $ym;
-                $signed = $liab ? bcsub((string) $t['credit'], (string) $t['debit'], 2) : bcsub((string) $t['debit'], (string) $t['credit'], 2);
+                $signed = bcsub((string) $t['debit'], (string) $t['credit'], 2);
                 $open = $t['running'] !== null ? bcsub((string) $t['running'], $signed, 2) : null;
                 $ts = strtotime($t['tx_date']);
                 $title = 'Bulan ' . month_name((int) date('n', $ts)) . ' ' . date('Y', $ts);
@@ -299,7 +305,7 @@ final class ExportBuilder
             }
             $party = (string) ($t['counterparty'] ?? '');
             if ($isAdmin && !empty($t['counterparty_detail'])) {
-                $party .= ($party !== '' ? ' - ' : '') . $t['counterparty_detail'];
+                $party .= ($party !== '' ? ' - ' : '') . cp_label($t['counterparty_detail']);
             }
             // baris uraian punya kategori sendiri; teks kategori impor (category_raw) hanya untuk transaksi tanpa rincian
             $cat = (int) ($t['line_no'] ?? 0) === 0 && trim((string) ($t['category_raw'] ?? '')) !== '' ? $t['category_raw'] : (string) ($t['category_name'] ?? '');
@@ -340,7 +346,7 @@ final class ExportBuilder
         $s->num($r, 11, $sumC, $tot, 'SUM(K4:K' . $lastDataRow . ')');
         $s->num($r, 12, $lastRun, ['size' => 14, 'bold' => true, 'border' => 'lrtb', 'fmt' => 'bal2'], $lastRun !== null ? 'L' . $lastDataRow : null);
         $s->height($r, 21);
-        $s->set($r + 1, 12, $liab ? 'pemakaian akhir' : 'saldo akhir', ['size' => 9, 'italic' => true, 'h' => 'right']);
+        $s->set($r + 1, 12, 'saldo akhir', ['size' => 9, 'italic' => true, 'h' => 'right']);
     }
 
     /* ================= LAPORAN ================= */
@@ -475,9 +481,9 @@ final class ExportBuilder
             $s->set($r, 2, strtoupper($a['name']) . ' (' . $kind . ')', $ty)->paint($r, 2, 5, $ty)->merge($r, 2, $r, 5)->height($r, 22.5)->keep($r);
             $r++;
             $s->set($r, 2, 'Saldo awal ' . self::longDate($a['opening_date']), $base + ['italic' => true]);
-            $s->paint($r, 3, 4, $base)->num($r, 5, (string) $a['opening_balance'], $base + ['fmt' => 'bal2', 'italic' => true]);
+            $s->paint($r, 3, 4, $base)->num($r, 5, $liab ? bcmul((string) $a['opening_balance'], '-1', 2) : (string) $a['opening_balance'], $base + ['fmt' => 'bal2', 'italic' => true]);
             $r++;
-            foreach (['BULAN', $liab ? 'PEMBAYARAN (DEBIT)' : 'MASUK (DEBIT)', $liab ? 'PENARIKAN (KREDIT)' : 'KELUAR (KREDIT)', $liab ? 'PEMAKAIAN AKHIR BULAN' : 'SALDO AKHIR BULAN'] as $i => $h) {
+            foreach (['BULAN', $liab ? 'PEMBAYARAN (DEBIT)' : 'MASUK (DEBIT)', $liab ? 'PENARIKAN (KREDIT)' : 'KELUAR (KREDIT)', 'SALDO AKHIR BULAN'] as $i => $h) {
                 $s->set($r, 2 + $i, $h, self::hdr(['font' => 'Calibri']));
             }
             $s->height($r, 24)->keep($r);
@@ -485,15 +491,16 @@ final class ExportBuilder
             $first = $r;
             $sd = '0.00';
             $sc = '0.00';
-            $close = (string) $a['opening_balance'];
+            $close = $liab ? bcmul((string) $a['opening_balance'], '-1', 2) : (string) $a['opening_balance'];
             foreach (LedgerService::monthEndBalances((int) $a['id']) as $m) {
                 $s->set($r, 2, self::monthLabel($m['ym']), $base);
                 $s->num($r, 3, $m['debit'], $base + ['fmt' => 'acc2']);
                 $s->num($r, 4, $m['credit'], $base + ['fmt' => 'acc2']);
-                $s->num($r, 5, $m['closing'], $base + ['fmt' => 'bal2']);
+                $mc = $liab ? bcmul((string) $m['closing'], '-1', 2) : (string) $m['closing'];   // pinjaman: saldo = −pemakaian
+                $s->num($r, 5, $mc, $base + ['fmt' => 'bal2']);
                 $sd = bcadd($sd, $m['debit'], 2);
                 $sc = bcadd($sc, $m['credit'], 2);
-                $close = $m['closing'];
+                $close = $mc;
                 $r++;
             }
             if ($r > $first) {
@@ -513,35 +520,36 @@ final class ExportBuilder
     {
         $q = mb_substr($req->str('q'), 0, 100);
         $status = in_array($req->str('status'), ['open', 'paid', 'unknown', 'late'], true) ? $req->str('status') : '';
-        $kind = $req->str('kind') === 'lampu' ? 'lampu' : 'proyek';
+        $kind = in_array($req->str('kind'), ['lampu', 'lain'], true) ? $req->str('kind') : 'proyek';
         $w = ['kind = ?'];
         $p = [$kind];
         if ($q !== '') {
             $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q) . '%';
-            $w[] = '(customer LIKE ? OR project_name LIKE ? OR invoice_no LIKE ? OR description LIKE ? OR note LIKE ? OR pay_ref LIKE ? OR items LIKE ?)';
-            array_push($p, $like, $like, $like, $like, $like, $like, $like);
+            $w[] = '(customer LIKE ? OR project_name LIKE ? OR invoice_no LIKE ? OR description LIKE ? OR note LIKE ? OR pay_ref LIKE ? OR items LIKE ? OR proforma_no LIKE ? OR tax_no LIKE ?)';
+            array_push($p, $like, $like, $like, $like, $like, $like, $like, $like, $like);
         }
-        if ($status === 'open') { $w[] = 'paid_known = 1 AND amount - paid > 0.004'; }
-        if ($status === 'paid') { $w[] = 'paid_known = 1 AND amount - paid <= 0.004'; }
+        if ($status === 'open') { $w[] = 'paid_known = 1 AND amount - paid > 499.99'; }
+        if ($status === 'paid') { $w[] = 'paid_known = 1 AND amount - paid <= 499.99'; }
         if ($status === 'unknown') { $w[] = 'paid_known = 0'; }
-        if ($status === 'late') { $w[] = 'paid_known = 1 AND amount - paid > 0.004 AND due_date IS NOT NULL AND due_date < ?'; $p[] = date('Y-m-d'); }
+        if ($status === 'late') { $w[] = 'paid_known = 1 AND amount - paid > 499.99 AND due_date IS NOT NULL AND due_date < ?'; $p[] = date('Y-m-d'); }
         $rows = Db::all('SELECT * FROM invoices' . ($w ? ' WHERE ' . implode(' AND ', $w) : '') . ($kind === 'lampu' ? ' ORDER BY (invoice_date IS NULL), invoice_date, id' : ' ORDER BY customer, (invoice_date IS NULL), invoice_date, id'), $p);   // Piutang Lampu: urut tanggal nota
 
         if ($kind === 'lampu') {
             self::lampuSheet($doc, $rows, $q, $status);
             return;
         }
-        $s = $doc->add(new Sheet('Piutang Proyek'));
+        $lain = $kind === 'lain';
+        $s = $doc->add(new Sheet($lain ? 'Piutang Lain-lain' : 'Piutang Proyek'));
         $s->paper = 'legal';
         $s->widths([4.71, 27.43, 52.29, 14, 27.43, 19.57, 19.71, 18.14, 35, 16]);
-        $s->set(1, 1, 'REKAP PIUTANG PROYEK ' . strtoupper($doc->company), ['size' => 14, 'bold' => true, 'h' => 'center'])->merge(1, 1, 1, 10)->height(1, 23.25);
+        $s->set(1, 1, ($lain ? 'REKAP PIUTANG LAIN-LAIN ' : 'REKAP PIUTANG PROYEK ') . strtoupper($doc->company), ['size' => 14, 'bold' => true, 'h' => 'center'])->merge(1, 1, 1, 10)->height(1, 23.25);
         $note = ['Per ' . self::longDate(date('Y-m-d'))];
         if ($q !== '') { $note[] = 'pencarian "' . $q . '"'; }
         if ($status !== '') { $note[] = $status === 'open' ? 'masih ada sisa' : 'lunas'; }
         $s->set(2, 1, implode(' · ', $note), ['size' => 10, 'italic' => true, 'h' => 'center'])->merge(2, 1, 2, 10);
         $h = ['font' => 'Calibri', 'size' => 10, 'bold' => true, 'border' => 'lrtb', 'h' => 'center', 'fill' => self::HDR, 'wrap' => true];
         // header dua tingkat seperti sheet "Tagihan PLTS - Fee"
-        $top = [1 => 'No', 2 => 'Customer', 3 => 'Nama Project / Uraian', 4 => 'TAGIHAN', 7 => 'Pembayaran', 8 => 'Kurang Bayar', 9 => 'Keterangan', 10 => 'Status'];
+        $top = [1 => 'No', 2 => 'Customer', 3 => $lain ? 'Uraian' : 'Nama Project / Uraian', 4 => 'TAGIHAN', 7 => 'Pembayaran', 8 => 'Kurang Bayar', 9 => 'Keterangan', 10 => 'Status'];
         foreach ($top as $c => $t) {
             $s->set(4, $c, $t, $h);
         }
@@ -564,7 +572,7 @@ final class ExportBuilder
         $sumR = '0.00';
         $base = ['border' => 'lrtb'];
         foreach ($rows as $i => $t) {
-            $rem = bcsub((string) $t['amount'], (string) $t['paid'], 2);
+            $rem = \App\Services\ForecastService::dropTiny(bcsub((string) $t['amount'], (string) $t['paid'], 2));
             $paid = bccomp((string) $t['paid'], '0', 2) > 0;
             $stat = bccomp($rem, '0', 2) <= 0 ? 'Lunas' : ($paid ? 'Sebagian' : 'Belum dibayar');
             $s->set($r, 1, (string) ($i + 1), $base + ['h' => 'center']);
@@ -572,7 +580,7 @@ final class ExportBuilder
             $desc = trim(($t['project_name'] ?? '') . (($t['description'] ?? '') !== '' ? ' — ' . $t['description'] : ''), ' —');
             $s->set($r, 3, $desc, $base + ['wrap' => true]);
             $s->date($r, 4, $t['invoice_date'], $base + ['h' => 'center']);
-            $s->set($r, 5, $t['invoice_no'] ?? '', $base + ['wrap' => true]);
+            $s->set($r, 5, $t['invoice_no'] ?: ($t['proforma_no'] ?? ''), $base + ['wrap' => true]);
             $s->num($r, 6, (string) $t['amount'], $base + ['fmt' => 'acc2']);
             $s->num($r, 7, (string) $t['paid'], $base + ['fmt' => 'acc2']);
             $s->num($r, 8, $rem, $base + ['fmt' => 'acc2']);
@@ -591,6 +599,199 @@ final class ExportBuilder
             $s->num($r, 8, $sumR, $tot, 'SUM(H' . $first . ':H' . ($r - 1) . ')');
             $s->paint($r, 9, 10, $tot + ['fmt' => 'text']);
             $s->height($r, 21);
+        }
+    }
+
+    /* ================= KARTU PIUTANG ================= */
+    /** Persen dibulatkan 1 desimal tanpa nol di belakang: "50", "7", "12,5". */
+    private static function pct(string $part, string $whole): string
+    {
+        if (bccomp($whole, '0', 2) <= 0) {
+            return '0';
+        }
+        $v = round((float) bcdiv(bcmul($part, '100', 6), $whole, 6), 1);
+        return rtrim(rtrim(number_format($v, 1, ',', ''), '0'), ',');
+    }
+
+    /**
+     * Kartu Piutang: satu blok per Customer/Project dengan nilai kontrak (jumlah Invoice Belum Terbit project itu bila ada), lalu tiap invoice
+     * beserta pembayarannya (tanggal, kode bukti BM, nominal) dan potongan PPh yang dicatat pada transaksi pembayaran itu (negatif),
+     * persentase dibayar/kurang, dan sisa piutang. Data dibaca dari Piutang + Transaksi (tidak ada data baru); filter sama dengan menu Piutang.
+     */
+    private static function kartuPiutang(Document $doc, Request $req): void
+    {
+        $q = mb_substr($req->str('q'), 0, 100);
+        $status = in_array($req->str('status'), ['open', 'paid', 'unknown', 'late'], true) ? $req->str('status') : '';
+        $kind = in_array($req->str('kind'), ['lampu', 'lain'], true) ? $req->str('kind') : 'proyek';
+        $w = ['kind = ?'];
+        $p = [$kind];
+        if ($q !== '') {
+            $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q) . '%';
+            $w[] = '(customer LIKE ? OR project_name LIKE ? OR invoice_no LIKE ? OR description LIKE ? OR note LIKE ? OR pay_ref LIKE ? OR items LIKE ? OR proforma_no LIKE ? OR tax_no LIKE ?)';
+            array_push($p, $like, $like, $like, $like, $like, $like, $like, $like, $like);
+        }
+        if ($status === 'open') { $w[] = 'paid_known = 1 AND amount - paid > 499.99'; }
+        if ($status === 'paid') { $w[] = 'paid_known = 1 AND amount - paid <= 499.99'; }
+        if ($status === 'unknown') { $w[] = 'paid_known = 0'; }
+        if ($status === 'late') { $w[] = 'paid_known = 1 AND amount - paid > 499.99 AND due_date IS NOT NULL AND due_date < ?'; $p[] = date('Y-m-d'); }
+        $inv = Db::all('SELECT i.*, COALESCE(pr.name, i.project_name) AS project FROM invoices i LEFT JOIN projects pr ON pr.name = i.project_name WHERE ' . implode(' AND ', $w)
+            . ' ORDER BY i.customer, COALESCE(pr.name, i.project_name), (i.invoice_date IS NULL), i.invoice_date, i.id', $p);
+        $lampu = $kind === 'lampu';
+
+        // pembayaran lewat Transaksi + potongan PPh pada transaksi yang sama (dibagi sebanding bila satu transaksi melunasi beberapa invoice)
+        $pays = [];
+        $pph = [];
+        if ($inv) {
+            $ids = array_map(static fn($i) => (int) $i['id'], $inv);
+            $in = implode(',', array_fill(0, count($ids), '?'));
+            foreach (Db::all("SELECT p.invoice_id, p.transaction_id, COALESCE(p.pay_date, t.tx_date) AS d, t.voucher_code AS code, p.amount,
+                    (SELECT SUM(x.amount) FROM invoice_payments x WHERE x.transaction_id = p.transaction_id) AS tx_linked
+                 FROM invoice_payments p JOIN transactions t ON t.id = p.transaction_id AND t.voided_at IS NULL
+                 WHERE p.invoice_id IN ($in) ORDER BY COALESCE(p.pay_date, t.tx_date), p.id", $ids) as $r) {
+                $pays[(int) $r['invoice_id']][] = $r;
+            }
+            $txs = array_values(array_unique(array_map(static fn($r) => (int) $r['transaction_id'], array_merge([], ...array_values($pays)))));
+            if ($txs) {
+                $tin = implode(',', array_fill(0, count($txs), '?'));
+                foreach (Db::all("SELECT transaction_id, SUM(amount) AS cut, MAX(pph_pct) AS pct FROM transaction_items WHERE pph_pct IS NOT NULL AND transaction_id IN ($tin) GROUP BY transaction_id", $txs) as $r) {
+                    $pph[(int) $r['transaction_id']] = ['cut' => (string) $r['cut'], 'pct' => (string) $r['pct']];
+                }
+            }
+        }
+        $contract = [];   // nilai kontrak per project: tidak dicatat di ELK (kolom dikosongkan)
+
+        $groups = [];
+        foreach ($inv as $i) {
+            $groups[$i['customer'] . "\x1f" . (string) ($i['project'] ?? '')][] = $i;
+        }
+
+        $s = $doc->add(new Sheet('Kartu Piutang'));
+        $s->paper = 'legal';
+        $s->widths([30, 21, 12, 27, 19, 12, 12, 19, 19, 26, 24]);
+        $s->set(1, 1, 'KARTU PIUTANG ' . ($kind === 'lampu' ? 'PENJUALAN LAMPU ' : ($kind === 'lain' ? 'LAIN-LAIN ' : 'PROYEK ')) . strtoupper($doc->company), ['size' => 14, 'bold' => true, 'h' => 'center'])->merge(1, 1, 1, 11)->height(1, 23.25);
+        $note = ['Per ' . self::longDate(date('Y-m-d'))];
+        if ($q !== '') { $note[] = 'pencarian "' . $q . '"'; }
+        if ($status !== '') { $note[] = ['open' => 'masih ada sisa', 'paid' => 'lunas', 'unknown' => 'perlu konfirmasi', 'late' => 'lewat jatuh tempo'][$status] ?? ''; }
+        $s->set(2, 1, implode(' · ', $note), ['size' => 10, 'italic' => true, 'h' => 'center'])->merge(2, 1, 2, 11);
+        $h = ['font' => 'Calibri', 'size' => 10, 'bold' => true, 'border' => 'lrtb', 'h' => 'center', 'v' => 'center', 'fill' => self::HDR, 'wrap' => true];
+        foreach (['Customer / Project', 'Nilai Kontrak', $lampu ? 'Tgl. Nota' : 'Tgl. Invoice', $lampu ? 'No. Surat Jalan' : 'No. Invoice', $lampu ? 'Total Piutang' : 'Nilai Invoice', 'Tgl. Bayar', 'Kode Bukti', 'Pembayaran', 'Sisa Piutang', 'Keterangan', 'Status'] as $c => $t) {
+            $s->set(4, $c + 1, $t, $h);
+        }
+        $s->height(4, 30);
+        $s->repeatRows = [4, 4];
+        $s->freezeRow = 4;
+        $r = 5;
+        $gAll = ['inv' => '0.00', 'pay' => '0.00', 'cut' => '0.00', 'rem' => '0.00'];
+        $plain = ['border' => 'lrtb'];
+        foreach ($groups as $list) {
+            $r0 = $r;
+            $tot = ['inv' => '0.00', 'pay' => '0.00', 'cut' => '0.00', 'rem' => '0.00'];
+            foreach ($list as $t) {
+                $iid = (int) $t['id'];
+                $known = (int) $t['paid_known'] === 1;
+                // baris pembayaran: [tgl, kode, nominal, pph(≤0)|null, persen pph]
+                $lines = [];
+                $sumVia = '0.00';
+                foreach ($pays[$iid] ?? [] as $pm) {
+                    $cutTx = $pph[(int) $pm['transaction_id']] ?? null;
+                    $cut = null;
+                    if ($cutTx && bccomp((string) $pm['tx_linked'], '0', 2) > 0) {
+                        $cut = bcdiv(bcmul($cutTx['cut'], (string) $pm['amount'], 6), (string) $pm['tx_linked'], 2);   // bagian PPh untuk invoice ini
+                        if (bccomp($cut, '0', 2) === 0) { $cut = null; }
+                    }
+                    $lines[] = ['d' => $pm['d'], 'code' => (string) $pm['code'], 'amt' => (string) $pm['amount'], 'cut' => $cut, 'pct' => $cutTx['pct'] ?? ''];
+                    $sumVia = bcadd($sumVia, (string) $pm['amount'], 2);
+                }
+                $other = bcsub((string) $t['paid'], $sumVia, 2);   // pembayaran lama (Excel / isian manual) di luar Transaksi
+                $ref = trim((string) ($t['pay_ref'] ?? ''));
+                if ($known && (bccomp($other, '0.004', 3) > 0 || ($ref !== '' && !in_array($ref, array_column($lines, 'code'), true)))) {
+                    $lines[] = ['d' => $t['paid_date'] ?: null, 'code' => $ref, 'amt' => bccomp($other, '0', 2) > 0 ? $other : '0.00', 'cut' => null, 'pct' => ''];
+                }
+                usort($lines, static fn($a, $b) => [$a['d'] === null ? 1 : 0, (string) $a['d']] <=> [$b['d'] === null ? 1 : 0, (string) $b['d']]);
+
+                $amount = (string) $t['amount'];
+                $paid = $known ? (string) $t['paid'] : '0.00';
+                $rem = $known ? bcsub($amount, $paid, 2) : null;
+                if ($rem !== null && bccomp($rem, \App\Services\ForecastService::OPEN_MIN, 2) <= 0) { $rem = '0.00'; }
+                if (!$known) { $sumTxt = 'Perlu konfirmasi'; }
+                elseif (bccomp($rem, '0', 2) <= 0) { $sumTxt = 'Lunas'; }
+                elseif (bccomp($paid, '0', 2) > 0) { $sumTxt = 'dibayar ' . self::pct($paid, $amount) . '%, kurang ' . self::pct($rem, $amount) . '%'; }
+                else { $sumTxt = 'belum dibayar'; }
+                $desc = trim((string) ($lampu ? ($t['note'] ?? '') : ($t['description'] ?? '')));
+
+                $first = $r;
+                $out = [];   // baris tampilan: [payment-col value, tgl, kode, ket, status, isPph]
+                foreach ($lines as $k => $ln) {
+                    $pctTxt = bccomp($ln['amt'], '0', 2) > 0 ? self::pct($ln['amt'], $amount) : '0';
+                    $out[] = ['d' => $ln['d'], 'code' => $ln['code'], 'v' => bccomp($ln['amt'], '0', 2) > 0 ? $ln['amt'] : null, 'ket' => '', 'st' => $k === 0 ? '' : 'dibayar ' . $pctTxt . '%', 'neg' => false];
+                    if ($ln['cut'] !== null) {
+                        $out[] = ['d' => null, 'code' => '', 'v' => $ln['cut'], 'ket' => $ln['pct'] !== '' ? 'PPh ' . rtrim(rtrim(number_format((float) $ln['pct'], 3, ',', ''), '0'), ',') . '%' : 'Potongan PPh', 'st' => '', 'neg' => true];
+                    }
+                }
+                if (!$out) {
+                    $out[] = ['d' => null, 'code' => '', 'v' => null, 'ket' => '', 'st' => '', 'neg' => false];
+                }
+                foreach ($out as $k => $o) {
+                    $first0 = $k === 0;
+                    $last = $k === count($out) - 1;
+                    $s->date($r, 3, $first0 ? $t['invoice_date'] : null, $plain + ['h' => 'center']);
+                    $s->set($r, 4, $first0 ? (string) ($t['invoice_no'] ?: ($t['proforma_no'] ?? '')) : '', $plain + ['wrap' => true]);
+                    $s->num($r, 5, $first0 ? $amount : null, $plain + ['fmt' => 'acc2']);
+                    $s->date($r, 6, $o['d'], $plain + ['h' => 'center']);
+                    $s->set($r, 7, $o['code'], $plain + ['h' => 'center']);
+                    $s->num($r, 8, $o['v'], $plain + ['fmt' => 'min2']);
+                    $s->num($r, 9, $last && $rem !== null ? $rem : null, $plain + ['fmt' => 'acc2', 'bold' => true]);
+                    $kt = $first0 ? $desc : '';
+                    if ($o['ket'] !== '') { $kt = $o['ket']; }
+                    $s->set($r, 10, $kt, $plain + ['wrap' => true]);
+                    $s->set($r, 11, $first0 ? $sumTxt : $o['st'], $plain + ['wrap' => true, 'bold' => $first0 && $sumTxt !== 'Lunas']);
+                    $r++;
+                }
+                $tot['inv'] = bcadd($tot['inv'], $amount, 2);
+                $tot['pay'] = bcadd($tot['pay'], $paid, 2);
+                foreach ($lines as $ln) { if ($ln['cut'] !== null) { $tot['cut'] = bcadd($tot['cut'], $ln['cut'], 2); } }
+                if ($rem !== null) { $tot['rem'] = bcadd($tot['rem'], $rem, 2); }
+            }
+            // kolom Customer/Project & Nilai Kontrak: satu sel tinggi per blok
+            $pid = (int) ($list[0]['project_id'] ?? 0);
+            $label = $list[0]['customer'] . (($list[0]['project'] ?? '') !== '' ? "\n" . $list[0]['project'] : '');
+            $s->set($r0, 1, $label, $plain + ['bold' => true, 'wrap' => true, 'v' => 'top']);
+            $s->num($r0, 2, !$lampu && isset($contract[$pid]) ? $contract[$pid] : null, $plain + ['fmt' => 'acc2', 'v' => 'top']);
+            for ($x = $r0 + 1; $x < $r; $x++) {
+                $s->set($x, 1, null, $plain)->set($x, 2, null, $plain);
+            }
+            if ($r - 1 > $r0) {
+                $s->merge($r0, 1, $r - 1, 1)->merge($r0, 2, $r - 1, 2);
+            }
+            // total blok
+            $tt = ['bold' => true, 'border' => 'lrtb', 'fmt' => 'acc2', 'size' => 11];
+            $s->set($r, 1, 'TOTAL ' . (($list[0]['project'] ?? '') !== '' ? $list[0]['project'] : $list[0]['customer']), $tt + ['fmt' => 'text', 'h' => 'right'])->paint($r, 2, 4, $tt + ['fmt' => 'text'])->merge($r, 1, $r, 4);
+            $s->num($r, 5, $tot['inv'], $tt);
+            $s->paint($r, 6, 7, $tt + ['fmt' => 'text']);
+            $s->num($r, 8, $tot['pay'], $tt);
+            $s->num($r, 9, $tot['rem'], $tt);
+            $s->paint($r, 10, 11, $tt + ['fmt' => 'text']);
+            $r++;
+            if (bccomp($tot['cut'], '0', 2) !== 0) {
+                $s->set($r, 1, 'Potongan PPh yang sudah dipotong', ['italic' => true, 'h' => 'right', 'border' => 'lrtb'])->paint($r, 2, 7, ['border' => 'lrtb'])->merge($r, 1, $r, 7);
+                $s->num($r, 8, $tot['cut'], ['border' => 'lrtb', 'fmt' => 'min2', 'italic' => true]);
+                $s->paint($r, 9, 11, ['border' => 'lrtb']);
+                $r++;
+            }
+            $r++;   // jarak antar blok
+            foreach ($tot as $k => $v) { $gAll[$k] = bcadd($gAll[$k], $v, 2); }
+        }
+        if ($groups) {
+            $tt = ['bold' => true, 'border' => 'lrtb', 'fmt' => 'acc2', 'size' => 12];
+            $s->set($r, 1, 'TOTAL SEMUA', $tt + ['fmt' => 'text', 'h' => 'right'])->paint($r, 2, 4, $tt + ['fmt' => 'text'])->merge($r, 1, $r, 4);
+            $s->num($r, 5, $gAll['inv'], $tt);
+            $s->paint($r, 6, 7, $tt + ['fmt' => 'text']);
+            $s->num($r, 8, $gAll['pay'], $tt);
+            $s->num($r, 9, $gAll['rem'], $tt);
+            $s->paint($r, 10, 11, $tt + ['fmt' => 'text']);
+            $s->height($r, 21);
+            $r++;
+            $s->set($r + 1, 1, 'Pembayaran = nominal invoice yang dilunasi (sebelum potongan PPh); baris bernilai minus = potongan PPh pada transaksi pembayaran itu. Sisa Piutang = nilai invoice dikurangi pembayaran.', ['size' => 9, 'italic' => true])->merge($r + 1, 1, $r + 1, 11);
         }
     }
 
@@ -639,8 +840,8 @@ final class ExportBuilder
         $payList = \App\Services\TxLinkService::invoicePayments(array_column($rows, 'id'));
         foreach ($rows as $i => $t) {
             $known = (int) $t['paid_known'] === 1;
-            $rem = bcsub((string) $t['amount'], (string) $t['paid'], 2);
-            $open = bccomp($rem, '0.004', 3) > 0;
+            $rem = \App\Services\ForecastService::dropTiny(bcsub((string) $t['amount'], (string) $t['paid'], 2));
+            $open = bccomp($rem, '0', 2) > 0;
             $stat = !$known ? 'Perlu konfirmasi' : (!$open ? 'Lunas' : (bccomp((string) $t['paid'], '0', 2) > 0 ? 'Sebagian' : 'Belum dibayar'));
             if ($known && $open && $t['due_date'] && $t['due_date'] < $today) { $stat .= ' · lewat tempo'; }
             $items = \App\Controllers\InvoiceController::itemsOf($t);
@@ -653,14 +854,19 @@ final class ExportBuilder
             $s->set($r, 3, $t['invoice_no'] ?? '', $base + ['wrap' => true]);
             $s->set($r, 4, $t['customer'], $base + ['wrap' => true]);
             if ($items) {
+                $anyDisc = false;
                 foreach ($items as $k => $it) {
                     $whole = bccomp((string) $it['qty'], bcadd((string) $it['qty'], '0', 0), 2) === 0;
-                    $s->set($r + $k, 5, $it['name'], $base + ['wrap' => true]);
+                    $dl = \App\Controllers\InvoiceController::discountLabel($it);
+                    if ($dl !== '') { $anyDisc = true; }
+                    // kolom Excel tetap A–P: diskon ditulis di samping nama barang
+                    $s->set($r + $k, 5, $it['name'] . ($dl !== '' ? ' (diskon ' . $dl . ')' : ''), $base + ['wrap' => true]);
                     $s->num($r + $k, 6, $it['qty'], $base + ['fmt' => $whole ? 'int' : 'acc2', 'h' => 'center']);
                     $s->num($r + $k, 7, $it['price'], $base + ['fmt' => 'acc2']);
                 }
                 $iLast = $r + count($items) - 1;
-                $s->num($r, 8, (string) $t['amount'], $base + ['fmt' => 'acc2'], 'SUMPRODUCT(ROUND(F' . $r . ':F' . $iLast . '*G' . $r . ':G' . $iLast . ',2))');
+                // tanpa diskon: total = Σ Qty × Harga (rumus Excel); dengan diskon: nilai tetap dari sistem
+                $s->num($r, 8, (string) $t['amount'], $base + ['fmt' => 'acc2'], $anyDisc ? null : 'SUMPRODUCT(ROUND(F' . $r . ':F' . $iLast . '*G' . $r . ':G' . $iLast . ',2))');
             } else {
                 $s->set($r, 5, (string) ($t['description'] ?? ''), $base + ['wrap' => true]);
                 $s->paint($r, 6, 7, $base);
@@ -885,14 +1091,21 @@ final class ExportBuilder
         }
         $items = \App\Services\TxLinkService::forecastItems();
         if ($req->str('riwayat') !== '1') {
-            // item yang sisanya diakhiri tidak tampil di daftar/cetak (nilainya 0 di saldo); "Tampilkan riwayat" mencetaknya
-            $items = array_values(array_filter($items, static fn($i) => ($i['status'] ?? null) !== 'diakhiri'));
+            // item selesai (lunas/diterima/diakhiri, nilai 0) tidak tampil di daftar/cetak, begitu pula bulannya; "Tampilkan riwayat" mencetaknya
+            $items = array_values(array_filter($items, static fn($i) => !\App\Services\ForecastService::isDone($i)));
         }
+        // "Tutup bulan" Proyeksi: akun selain Super Admin hanya mencetak item dalam rentang yang dikunci. Saldo proyeksi tetap berantai dari SEMUA item
+        // (sama dengan layar), hanya baris di luar rentang yang tidak dicetak.
+        $lockFrom = $lockTo = null;
+        if (Filters::tutupBerlaku(Filters::TUTUP_PROYEKSI_KEY)) {
+            [$lockFrom, $lockTo] = Filters::tutupPeriode(Filters::TUTUP_PROYEKSI_KEY);
+        }
+        $inLock = static fn($i) => $lockFrom === null || \App\Services\ForecastService::inPeriod($i, $lockFrom, $lockTo);
         $s = $doc->add(new Sheet('Proyeksi Cashflow'));
         $s->paper = 'legal';
         $s->widths([16, 78, 30, 24, 24, 28]);
         $dates = [];
-        foreach ($items as $it) {
+        foreach (array_filter($items, $inLock) as $it) {
             $dates[] = $it['expected_date'] ?: $it['period_month'] . '-01';
         }
         sort($dates);
@@ -919,6 +1132,18 @@ final class ExportBuilder
         $bal = $bank;
         $base = ['border' => 'lrtb'];
         foreach ($months as $ym => $list) {
+            $cin = '0.00';
+            $cout = '0.00';
+            foreach ($list as $it) {   // saldo berantai: seluruh item yang ikut dihitung bulan ini (aktif, tidak dicentang), juga yang tidak dicetak
+                if (\App\Services\ForecastService::counts($it)) {
+                    if ($it['direction'] === 'in') { $cin = bcadd($cin, (string) $it['eff'], 2); } else { $cout = bcadd($cout, (string) $it['eff'], 2); }
+                }
+            }
+            $list = array_values(array_filter($list, $inLock));
+            if (!$list) {
+                $bal = bcadd(bcsub($bal, $cout, 2), $cin, 2);
+                continue;
+            }
             $r++;
             $ty = ['size' => 16, 'bold' => true, 'fill' => self::YELLOW, 'border' => 'lrtb'];
             $s->set($r, 2, strtoupper(self::monthLabel($ym)), $ty)->paint($r, 1, 6, $ty)->height($r, 21)->keep($r);
@@ -928,13 +1153,14 @@ final class ExportBuilder
             $out = '0.00';
             foreach ($list as $it) {
                 $isIn = $it['direction'] === 'in';
-                $act = (bool) $it['is_active'];
+                $act = \App\Services\ForecastService::counts($it);   // aktif dan tidak dicentang "tidak ikut dihitung"
+                $off = (int) ($it['calc_off'] ?? 0) === 1;
                 $fill = $isIn ? self::PINK : null;
                 $st = $base + ['fill' => $fill];
                 $s->date($r, 1, $it['expected_date'], $st + ['h' => 'center']);
                 $real = bccomp((string) $it['realized'], '0', 2) > 0 || ($it['status'] ?? '') === 'diakhiri'
                     ? ' (estimasi ' . money($it['amount']) . ', ' . ($isIn ? 'diterima ' : 'dibayar ') . money($it['realized']) . ', sisa ' . money($it['left'] ?? '0') . (($it['status'] ?? '') === 'diakhiri' ? ' — Selesai, Sisa Diakhiri ' . fmt_date($it['closed_at']) : '') . ')' : '';
-                $s->set($r, 2, $it['description'] . $real . ($act ? '' : ' (nonaktif — tidak dihitung)'), $st + ['wrap' => true, 'italic' => !$act]);
+                $s->set($r, 2, $it['description'] . $real . ($act ? '' : ($off ? ' (tidak ikut dihitung)' : ' (nonaktif — tidak dihitung)')), $st + ['wrap' => true, 'italic' => !$act]);
                 $s->set($r, 3, $it['account_hint'] ?? '', $st + ['h' => 'center', 'wrap' => true]);
                 $s->num($r, 4, $isIn ? (string) $it['eff'] : null, $st + ['fmt' => 'acc2']);
                 $s->num($r, 5, !$isIn ? (string) $it['eff'] : null, $st + ['fmt' => 'acc2']);
@@ -944,7 +1170,7 @@ final class ExportBuilder
                 }
                 $r++;
             }
-            $bal = bcadd(bcsub($bal, $out, 2), $in, 2);
+            $bal = bcadd(bcsub($bal, $cout, 2), $cin, 2);
             $tot = ['bold' => true, 'fill' => self::CYAN, 'border' => 'lrtb', 'fmt' => 'acc2', 'size' => 12];
             $s->set($r, 1, 'TOTAL ' . strtoupper(self::monthLabel($ym)), $tot + ['fmt' => 'text', 'h' => 'right'])->paint($r, 2, 3, $tot + ['fmt' => 'text'])->merge($r, 1, $r, 3);
             $s->num($r, 4, $in, $tot, 'SUM(D' . $first . ':D' . ($r - 1) . ')');
@@ -976,7 +1202,7 @@ final class ExportBuilder
         // 1. posisi rekening
         $r++;
         $title($s, $r++, 'POSISI REKENING (per ' . (!empty($f['to']) ? self::longDate($f['to']) : 'transaksi terakhir') . ')');
-        foreach (['Rekening', 'Jenis', 'Saldo / Pemakaian', 'Limit', 'Sisa limit'] as $i => $t) {
+        foreach (['Rekening', 'Jenis', 'Saldo', 'Limit', 'Sisa limit'] as $i => $t) {
             $s->set($r, 2 + $i, $t, $hdr);
         }
         $s->height($r, 24)->keep($r);
@@ -987,7 +1213,7 @@ final class ExportBuilder
             }
             $s->set($r, 2, $a['name'], $base);
             $s->set($r, 3, $a['balance_mode'] === 'liability' ? 'Pinjaman' : ($a['kind'] === 'facility' ? 'Fasilitas' : 'Bank'), $base + ['h' => 'center']);
-            $s->num($r, 4, $a['balance'], $base + ['fmt' => 'bal2']);
+            $s->num($r, 4, $a['balance_mode'] === 'liability' ? bcmul((string) $a['balance'], '-1', 2) : $a['balance'], $base + ['fmt' => 'bal2']);   // pinjaman: minus = masih berutang
             $s->num($r, 5, $a['credit_limit'] !== null ? (string) $a['credit_limit'] : null, $base + ['fmt' => 'acc2']);
             $s->num($r, 6, $a['remaining'] ?? null, $base + ['fmt' => 'bal2']);
             $r++;

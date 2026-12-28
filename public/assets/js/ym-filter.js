@@ -1,7 +1,7 @@
-/* Pemilih bulan ala kalender untuk daftar yang dikelompokkan per bulan (Piutang Usaha, Hutang, Pembelian).
+/* Pemilih bulan ala kalender untuk daftar yang dikelompokkan per bulan (Piutang Proyek; sama seperti Cashflow MRB).
    Kepala popup = tahun (‹ 2026 ›): klik tahunnya memilih / mengosongkan semua bulan tahun itu; isi = Jan–Des dengan tanda centang.
    Hanya bulan tercentang yang tampil (<section class="m-sec" id="m-YYYY-MM">; "Tanpa tanggal" = m-none). Awalnya semua bulan tampil.
-   Keadaan disimpan di sini (bukan di DOM) supaya bertahan saat daftar dimuat ulang otomatis — halaman memanggil ELKYm.apply() setelah mengganti isi daftar. */
+   Keadaan disimpan di sini (bukan di DOM) supaya bertahan saat daftar dimuat ulang otomatis — halaman memanggil ELK.ym.apply() setelah mengganti isi daftar. */
 (function () {
   'use strict';
   var hiddenYm = {};     // kunci ("2026-11" | "none") -> true bila disembunyikan
@@ -14,12 +14,13 @@
   function enabledKeys(b) {
     return Array.prototype.map.call(b.querySelectorAll('.ym-m[data-ym]:not(:disabled)'), function (x) { return x.getAttribute('data-ym'); });
   }
-  function label(key) { return key === 'none' ? 'Tanpa tanggal' : NAMES[parseInt(key.slice(5), 10) - 1] + ' ' + key.slice(0, 4); }
+  function label(key) { return key === 'none' ? ((bar() && bar().getAttribute('data-none')) || 'Tanpa tanggal') : NAMES[parseInt(key.slice(5), 10) - 1] + ' ' + key.slice(0, 4); }
 
   function apply() {
     var b = bar();
     if (!b) return;
     Array.prototype.forEach.call(document.querySelectorAll('.m-sec'), function (sec) { sec.hidden = !!hiddenYm[sec.id.replace(/^m-/, '')]; });
+    updateStats();
     Array.prototype.forEach.call(b.querySelectorAll('.ym-m[data-ym]'), function (x) { x.setAttribute('aria-pressed', hiddenYm[x.getAttribute('data-ym')] ? 'false' : 'true'); });
     var ys = years(b);
     if (curYear === null || ys.indexOf(curYear) === -1) curYear = ys[ys.length - 1] || null;
@@ -37,6 +38,40 @@
     if (btn) { btn.classList.toggle('part', shown.length !== keys.length); btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false'); }
     var pop = b.querySelector('.ym-pop');
     if (pop) pop.hidden = !isOpen;
+  }
+  /* Kartu ringkasan di atas daftar (elemen [data-ym-stat="kunci"]) = jumlah subtotal blok bulan yang tampil (section.m-sec[data-st-kunci]).
+     Angka dihitung dalam sen (bilangan bulat) lalu ditulis ulang seperti money() di PHP. Elemen [data-ym-money] = format Rupiah, lainnya bilangan. */
+  function cents(s) { return Math.round(parseFloat(s || '0') * 100) || 0; }
+  function fmtMoney(c) {
+    var neg = c < 0; c = Math.abs(c);
+    var whole = Math.floor(c / 100), dec = c % 100;
+    var out = String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + (dec < 10 ? '0' : '') + dec;
+    return (neg && c !== 0 ? '-' : '') + 'Rp ' + out;
+  }
+  function updateStats() {
+    var els = document.querySelectorAll('[data-ym-stat]');
+    if (!els.length) return;
+    var secs = Array.prototype.filter.call(document.querySelectorAll('.m-sec[data-st-n]'), function (s) { return !s.hidden; });
+    var sums = {};
+    function sumOf(k) {
+      if (!(k in sums)) sums[k] = secs.reduce(function (t, s) { return t + cents(s.getAttribute('data-st-' + k)); }, 0);
+      return sums[k];
+    }
+    Array.prototype.forEach.call(els, function (el) {
+      var k = el.getAttribute('data-ym-stat');
+      if (el.getAttribute('data-ym-agg') === 'max') {   // nilai tertinggi (mis. Pinjaman terlama), bukan jumlah; blok tanpa nilai diabaikan
+        var vals = secs.map(function (s) { return s.getAttribute('data-st-' + k); }).filter(function (v) { return v !== null && v !== ''; }).map(Number);
+        el.textContent = vals.length ? String(Math.max.apply(null, vals)) + (el.getAttribute('data-ym-suffix') || '') : (el.getAttribute('data-ym-empty') || '-');
+        return;
+      }
+      el.textContent = el.hasAttribute('data-ym-money') ? fmtMoney(sumOf(k)) : Math.round(sumOf(k) / 100).toLocaleString('id-ID');
+      var nk = el.getAttribute('data-ym-neg-if');   // warna merah hanya bila statistik lain > 0 (mis. Terlambat)
+      if (nk) el.classList.toggle('neg', sumOf(nk) > 0);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-ym-hide-zero]'), function (c) {
+      var k = c.getAttribute('data-ym-hide-zero');
+      c.hidden = !secs.some(function (s) { return cents(s.getAttribute('data-st-' + k)) > 0; });
+    });
   }
   function setOpen(v) { isOpen = v; apply(); }
 
@@ -78,14 +113,26 @@
     if (isOpen && !t.closest('.ym-pop')) setOpen(false);
   });
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && isOpen) setOpen(false); });
+  /* Simpan lewat tombol "Ubah" memuat ulang halaman: pilihan bulan & posisi gulir diingat sekali, lalu dipulihkan. */
+  var KEEP = 'elkYmKeep';
+  function scroller() { return document.querySelector('.m-scroll'); }
+  function keep() {
+    var s = scroller();
+    try { sessionStorage.setItem(KEEP, JSON.stringify({ path: location.pathname, hidden: Object.keys(hiddenYm), top: s ? s.scrollTop : 0, y: window.scrollY })); } catch (e) { /* abaikan */ }
+  }
+  var saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem(KEEP) || 'null'); sessionStorage.removeItem(KEEP); } catch (e) { saved = null; }
+  if (saved && saved.path === location.pathname) (saved.hidden || []).forEach(function (k) { hiddenYm[k] = true; });
   apply();
-  /* Bulan yang sedang dipilih (tampil) di daftar: {shown: ["2026-01", ...], total: jumlah bulan bertanggal pada daftar}. Dipakai "Tutup bulan". */
+  if (saved && saved.path === location.pathname) {
+    var sc = scroller();
+    if (sc) sc.scrollTop = saved.top || 0;
+    window.scrollTo(0, saved.y || 0);
+  }
+  /* Bulan yang sedang tampil di daftar: {shown: ["2026-01", ...], total: jumlah bulan bertanggal pada daftar}. Dipakai "Tutup bulan". */
   function selected() {
     var all = Array.prototype.filter.call(document.querySelectorAll('.m-sec'), function (s) { return /^m-\d{4}-\d{2}$/.test(s.id); });
-    return {
-      shown: all.filter(function (s) { return !s.hidden; }).map(function (s) { return s.id.slice(2); }),
-      total: all.length
-    };
+    return { shown: all.filter(function (s) { return !s.hidden; }).map(function (s) { return s.id.slice(2); }), total: all.length };
   }
-  window.ELKYm = { apply: apply, selected: selected };
+  window.ELK.ym = { apply: apply, keep: keep, selected: selected };
 })();

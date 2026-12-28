@@ -1,11 +1,12 @@
 <?php /** @var array $months @var array $chain @var string $startBalance @var ?string $asOf @var bool $isAdmin @var array $links @var int $totalItems @var int $closedCount @var bool $history */
-$cols = $isAdmin ? 7 : 6;
+$cols = $isAdmin ? 8 : 6;   // Tanggal, Uraian, Rekening, Masuk, Keluar, Status (+ Tidak dihitung, Aksi untuk Super Admin)
 $stLbl = ['lunas' => 'lunas', 'sebagian' => 'sebagian', 'belum' => 'belum dibayar', 'konfirmasi' => 'perlu konfirmasi', 'batal' => 'dibatalkan'];
 $stTone = ['lunas' => 'pill-green', 'sebagian' => 'pill-yellow', 'belum' => 'pill-blue', 'konfirmasi' => 'pill-yellow', 'batal' => 'pill-gray'];
 ?>
+<span hidden id="fcAutoPeriod" data-from="<?= e($f['from'] ?? '') ?>" data-to="<?= e($f['to'] ?? '') ?>"></span>
 <div class="fc-toolbar">
   <div class="alert alert-info fc-note">
-    <p>Item di bawah adalah rencana/estimasi — <b>tidak memengaruhi saldo atau laporan</b>. Item nonaktif tidak dihitung.
+    <p>Item di bawah adalah rencana/estimasi — <b>tidak memengaruhi saldo atau laporan</b>. Item nonaktif tidak dihitung<?= $isAdmin ? ', begitu pula baris yang dicentang <b>Tidak dihitung</b>' : '' ?>; sisa di bawah <?= e(money(\App\Services\ForecastService::MIN_AMOUNT)) ?> otomatis dihilangkan.
     Setiap bulan dimulai dari saldo akhir bulan sebelumnya; bulan pertama dimulai dari saldo awal.</p>
     <p class="mb-0 mt-1"><svg class="i i-sm" aria-hidden="true"><use href="#i-swap"/></svg> <b><?= (int) ($linkedShown ?? count($links)) ?></b> dari <?= (int) $totalItems ?> item tertaut ke <a href="<?= e(url('/debts')) ?>">Hutang</a> / <a href="<?= e(url('/invoices')) ?>">Piutang</a>. Item tertaut statusnya mengikuti pembayaran di sana. Realisasi dicatat lewat menu <a href="<?= e(url('/transactions')) ?>">Transaksi</a> (tombol Realisasikan); hanya sisa yang belum terealisasi yang masuk hitungan saldo proyeksi.</p>
   </div>
@@ -16,9 +17,12 @@ $stTone = ['lunas' => 'pill-green', 'sebagian' => 'pill-yellow', 'belum' => 'pil
   </aside>
 </div>
 <?php
-$f = $f ?? []; $filtered = !empty($filtered);
-$histQs = qs_merge(array_filter($f, static fn($v) => $v !== ''), ['riwayat' => $history ? null : '1']);
+$f = $f ?? []; $filtered = !empty($filtered); $sumIn = $sumIn ?? '0.00'; $sumOut = $sumOut ?? '0.00';
+$histQs = qs_merge(\App\Controllers\ForecastController::queryOf($f), ['riwayat' => $history ? null : '1']);
 ?>
+<?php if (!empty($f['tutupLock'])): ?>
+  <div class="fc-result" role="status"><span><svg class="i i-sm" aria-hidden="true"><use href="#i-lock"/></svg> <b>Tutup bulan aktif</b> — Proyeksi dikunci ke <?= e(fmt_date($f['tutup_from'])) ?> – <?= e(fmt_date($f['tutup_to'])) ?>.</span></div>
+<?php endif; ?>
 <?php if ($filtered): ?>
   <div class="fc-result" role="status" aria-live="polite">
     <span><b><?= (int) $shown ?></b> item cocok dengan filter</span>
@@ -26,12 +30,13 @@ $histQs = qs_merge(array_filter($f, static fn($v) => $v !== ''), ['riwayat' => $
 <?php endif; ?>
 <?php if ($closedCount > 0 || $history): ?>
   <div class="fc-history no-print">
-    <span class="muted"><?= $history ? 'Menampilkan riwayat: ' . (int) $closedCount . ' item dengan sisa diakhiri ikut tampil (tidak dihitung di saldo proyeksi).' : (int) $closedCount . ' item dengan sisa diakhiri disembunyikan dari daftar (riwayatnya tetap tersimpan).' ?></span>
+    <span class="muted"><?= $history ? 'Menampilkan riwayat: ' . (int) $closedCount . ' item selesai (lunas / diterima / sisa diakhiri / sisa di bawah ' . money(\App\Services\ForecastService::MIN_AMOUNT) . ') ikut tampil.' : (int) $closedCount . ' item selesai (lunas / diterima / sisa diakhiri / sisa di bawah ' . money(\App\Services\ForecastService::MIN_AMOUNT) . ') disembunyikan dari daftar, begitu pula bulan yang seluruh itemnya selesai (riwayatnya tetap tersimpan).' ?></span>
     <a class="btn btn-ghost btn-sm" href="<?= e(url('/forecast') . ($histQs !== '' ? '?' . $histQs : '')) ?>"><?= $history ? 'Sembunyikan riwayat' : 'Tampilkan riwayat' ?></a>
   </div>
 <?php endif; ?>
+<div class="fc-scroll"><?php /* area gulir (layar besar): hanya bulan-bulan yang bergulir; judul bulan + judul kolom menempel di atasnya */ ?>
 <?php if (!$months): ?>
-  <div class="card"><div class="empty"><svg class="i"><use href="#i-trend"/></svg><p><?= $filtered ? 'Tidak ada item proyeksi yang cocok dengan filter.' : 'Belum ada item proyeksi.' ?></p></div></div>
+  <div class="card"><div class="empty"><svg class="i"><use href="#i-trend"/></svg><p><?= $filtered ? 'Tidak ada item proyeksi yang cocok dengan filter.' : ($closedCount > 0 ? 'Semua item proyeksi sudah selesai (lunas / diterima).' : 'Belum ada item proyeksi.') ?></p></div></div>
 <?php endif; ?>
 <?php foreach ($months as $ym => $list): [$y, $mo] = explode('-', $ym); $c = $chain[$ym]; ?>
 <section class="card card-flush fc-month">
@@ -40,11 +45,11 @@ $histQs = qs_merge(array_filter($f, static fn($v) => $v !== ''), ['riwayat' => $
     <span class="muted fc-open">Saldo awal bulan <b class="num"><?= e(money($c['open'])) ?></b></span>
   </div>
   <div class="table-wrap">
-    <table class="tbl stack fc">
-      <thead><tr><th class="c-date">Tanggal</th><th>Uraian</th><th class="c-acc">Rekening</th><th class="r c-amt">Masuk</th><th class="r c-amt">Keluar</th><th class="c-st">Status</th><?php if ($isAdmin): ?><th class="c-act"><span class="sr-only">Aksi</span></th><?php endif; ?></tr></thead>
+    <table class="tbl stack fc fc-tbl">
+      <thead><tr><th class="c-date">Tanggal</th><th>Uraian</th><th class="c-acc">Rekening</th><th class="r c-amt">Masuk</th><th class="r c-amt">Keluar</th><th class="c-st">Status</th><?php if ($isAdmin): ?><th class="c-off" title="Centang agar baris ini tidak ikut dihitung di Proyeksi">Tidak dihitung</th><th class="c-act"><span class="sr-only">Aksi</span></th><?php endif; ?></tr></thead>
       <tbody>
-      <?php foreach ($list as $it): $in = $it['direction'] === 'in'; ?>
-        <tr class="<?= ($it['is_active'] && $it['status'] !== 'diakhiri') ? '' : 'voided' ?>">
+      <?php foreach ($list as $it): $in = $it['direction'] === 'in'; $off = (int) ($it['calc_off'] ?? 0) === 1; ?>
+        <tr class="<?= ($it['is_active'] && $it['status'] !== 'diakhiri' && !$off) ? '' : 'voided' ?><?= $off ? ' fc-off' : '' ?>">
           <td data-label="Tanggal" class="nowrap c-date"><?= $it['expected_date'] ? e(fmt_date($it['expected_date'])) : '<span class="muted">-</span>' ?></td>
           <td data-label="Uraian" class="desc"><a class="fc-link" href="<?= e(url('/forecast/' . (int) $it['id'])) ?>"><?= e($it['description']) ?></a>
             <?php if ($lk = ($links[(int) $it['id']] ?? null)): ?><div class="sub"><a class="pill <?= $stTone[$lk['status']] ?? 'pill-blue' ?>" href="<?= e(url($lk['href'])) ?>" title="<?= e($lk['label']) ?>"><?= $lk['type'] === 'debt' ? 'Hutang' : 'Piutang' ?> · <?= e($stLbl[$lk['status']] ?? '') ?></a><?php if ($lk['differs']): ?> <span class="pill pill-yellow" title="Sisa saat ini <?= e(money($lk['remaining'])) ?> berbeda dari nominal/tanggal Proyeksi">nominal/tanggal beda</span><?php endif; ?></div><?php endif; ?>
@@ -61,8 +66,10 @@ $histQs = qs_merge(array_filter($f, static fn($v) => $v !== ''), ['riwayat' => $
             elseif ($it['paid_at']) { echo '<span class="pill pill-green">' . ($in ? 'Diterima' : 'Dibayar') . '</span>'; }
             elseif (!$it['is_active']) { echo '<span class="pill pill-gray">Nonaktif</span>'; }
             else { echo '<span class="muted">Aktif</span>'; }
+            if ($off) { echo ' <span class="pill pill-gray">Tidak dihitung</span>'; }
           ?></td>
           <?php if ($isAdmin): ?>
+          <td data-label="Tidak dihitung" class="c-off"><input type="checkbox" class="fc-off-cb" data-id="<?= (int) $it['id'] ?>" <?= $off ? 'checked' : '' ?> aria-label="Tidak ikut dihitung: <?= e(mb_substr((string) $it['description'], 0, 60)) ?>" title="Centang agar baris ini tidak ikut dihitung di Proyeksi"></td>
           <td class="nowrap c-act">
             <?php if ($it['is_active'] && !$lk && !$it['paid_at'] && $it['status'] !== 'diakhiri' && bccomp($it['eff'], '0.004', 3) > 0): ?><a class="btn btn-sm" href="<?= e(url('/transactions/new?ref=forecast:' . (int) $it['id'])) ?>" title="Realisasikan melalui menu Transaksi">Realisasikan</a><?php endif; ?>
             <a class="btn btn-ghost btn-sm btn-icon" href="<?= e(url('/forecast/' . (int) $it['id'] . '/edit')) ?>" aria-label="Ubah"><svg class="i i-sm"><use href="#i-edit"/></svg></a>
@@ -81,8 +88,12 @@ $histQs = qs_merge(array_filter($f, static fn($v) => $v !== ''), ['riwayat' => $
         <tr class="s-grand"><th scope="row" colspan="3">Total hasil filter · semua bulan <span class="muted">(<?= count($months) ?> bulan, <?= (int) $shown ?> item)</span></th><td class="r num pos c-amt"><?= e(money($sumIn, false)) ?></td><td class="r num neg c-amt"><?= e(money($sumOut, false)) ?></td><td class="blank" colspan="<?= $cols - 5 ?>"></td></tr>
         <?php endif; ?>
         <tr class="s-end"><th scope="row" colspan="3">Saldo proyeksi akhir <?= e(month_name((int) $mo)) ?></th><td class="r num c-amt<?= bccomp($c['closing'], '0', 2) < 0 ? ' neg' : '' ?>" colspan="2"><?= e(money($c['closing'])) ?></td><td class="blank" colspan="<?= $cols - 5 ?>"></td></tr>
+        <?php if ($filtered && $ym === array_key_last($months)): ?>
+        <tr class="s-grand"><th scope="row" colspan="3">Total hasil filter · semua bulan <span class="muted">(<?= count($months) ?> bulan, <?= (int) $shown ?> item)</span></th><td class="r num pos c-amt"><?= e(money($sumIn, false)) ?></td><td class="r num neg c-amt"><?= e(money($sumOut, false)) ?></td><td class="blank" colspan="<?= $cols - 5 ?>"></td></tr>
+        <?php endif; ?>
       </tfoot>
     </table>
   </div>
 </section>
 <?php endforeach; ?>
+</div>

@@ -20,7 +20,6 @@ $rowActions = static function (string $fid, ?string $delUrl = null, string $delM
 };
 
 // Kotak cari di atas tabel daftar (disaring di sisi klien oleh master.js; mencocokkan teks sel & isi kolom input/pilihan).
-$searchBar = static fn(string $ph): string => '<div class="tbl-tools"><label class="tbl-search"><svg class="i"><use href="#i-search"/></svg><input type="search" class="input" data-table-search placeholder="' . e($ph) . '" autocomplete="off" aria-label="Cari"></label><span class="tbl-count muted" data-table-count aria-live="polite"></span></div>';
 ?>
 <?php if ($tab === 'categories'): ?>
 <section class="card">
@@ -34,7 +33,6 @@ $searchBar = static fn(string $ph): string => '<div class="tbl-tools"><label cla
   <p class="help mt-1 mb-0">Jenis <b>Pembiayaan</b> dan <b>Transfer</b> dikeluarkan dari mutasi masuk/keluar usaha (agar pinjaman & pindah dana tidak terhitung ganda). Mengubah jenis kategori langsung memengaruhi dashboard & laporan.</p>
 </section>
 <section class="card card-flush">
-  <?= $searchBar('Cari kategori (nama / jenis)…') ?>
   <div class="table-wrap"><table class="tbl">
     <thead><tr><th>Nama</th><th>Jenis</th><th class="r">Transaksi</th><th>Aktif</th><th class="r">Aksi</th></tr></thead>
     <tbody>
@@ -60,7 +58,6 @@ $searchBar = static fn(string $ph): string => '<div class="tbl-tools"><label cla
   </form>
 </section>
 <section class="card card-flush">
-  <?= $searchBar('Cari proyek…') ?>
   <div class="table-wrap"><table class="tbl">
     <thead><tr><th>Nama</th><th class="r">Transaksi</th><th>Aktif</th><th class="r">Aksi</th></tr></thead>
     <tbody>
@@ -107,13 +104,15 @@ $showLimit = $isEdit && ($edit['kind'] === 'facility' || $edit['credit_limit'] !
     <div class="field"><label for="ah">4 digit terakhir (bila nomor lengkap tidak diisi)</label><input class="input" id="ah" name="acct_hint" maxlength="4" inputmode="numeric" value="<?= e($val('acct_hint')) ?>"></div>
     <div class="field"><label for="abn">Nama bank</label><input class="input" id="abn" name="bank_name" maxlength="80" placeholder="mis. BCA" value="<?= e($val('bank_name')) ?>"></div>
     <div class="field"><label for="aho">Nama pemilik rekening</label><input class="input" id="aho" name="account_holder" maxlength="120" value="<?= e($val('account_holder')) ?>"></div>
+    <div class="field"><label for="ano">Nomor rekening</label><input class="input num" id="ano" name="account_no" maxlength="40" inputmode="numeric" autocomplete="off" value="<?= e($val('account_no')) ?>"></div>
     <div class="field"><label for="apt">Pihak terkait (mutasi lawan otomatis)</label>
       <select class="input" id="apt" name="party_id" data-combo data-combo-placeholder="Ketik untuk mencari pihak…">
         <option value="">— tidak ada —</option>
         <?php $curPt = (int) ($isEdit ? ($edit['party_id'] ?? 0) : 0); foreach (($partyOpts ?? []) as $po): ?><option value="<?= (int) $po['id'] ?>" <?= $curPt === (int) $po['id'] ? 'selected' : '' ?>><?= e($po['name']) ?></option><?php endforeach; ?>
       </select>
-      <span class="help">Pihak (Customer) yang mewakili rekening ini. Bila di Mutasi Bank Pihak ini dipilih, mutasi lawannya (keluar ↔ masuk) otomatis tercatat di rekening ini.</span></div>
-    <div class="field"><label for="ano">Nomor rekening</label><input class="input num" id="ano" name="account_no" maxlength="40" inputmode="numeric" autocomplete="off" value="<?= e($val('account_no')) ?>"></div>
+      <span class="help">Tidak wajib. Mutasi lawan (keluar ↔ masuk) otomatis tercatat di rekening ini bila di Transaksi nomor pada Bank / rekening pihak sama dengan Nomor rekening di sini, atau Pihaknya sama dengan nama rekening ini. Isi pilihan ini bila ada Pihak lain yang juga mewakili rekening ini.</span></div>
+    <div class="field"><label for="avi">Awalan kode bukti — Mutasi Masuk</label><input class="input" id="avi" name="voucher_prefix_in" maxlength="10" placeholder="BM" autocomplete="off" value="<?= e($val('voucher_prefix_in')) ?>"></div>
+    <div class="field"><label for="avo">Awalan kode bukti — Mutasi Keluar</label><input class="input" id="avo" name="voucher_prefix_out" maxlength="10" placeholder="BK" autocomplete="off" value="<?= e($val('voucher_prefix_out')) ?>"></div>
     <?php if ($isEdit): ?>
     <div class="field"><label for="aso">Urutan</label><input class="input" id="aso" name="sort_order" inputmode="numeric" value="<?= (int) $edit['sort_order'] ?>"></div>
     <?php endif; ?>
@@ -125,10 +124,10 @@ $showLimit = $isEdit && ($edit['kind'] === 'facility' || $edit['credit_limit'] !
       <button class="btn" type="submit"><?= $isEdit ? 'Simpan perubahan' : 'Tambah rekening' ?></button>
       <?php if ($isEdit): ?><a class="btn btn-ghost" href="<?= e(url('/master?tab=accounts')) ?>">Batal</a><?php endif; ?></div></div>
   </form>
+  <p class="help mt-1 mb-0">Kode bukti transaksi dibuat otomatis: <b>awalan + tahun/bulan/nomor urut</b> (mis. <b>BK 26/12/005</b>). Awalan per rekening &amp; jenis diatur di atas; kosong = BM (masuk) / BK (keluar). Nomor urut berulang tiap bulan.</p>
   <p class="help mt-1 mb-0">Nomor rekening, bank, dan pemilik bersifat opsional dan hanya tampil di dashboard bila diisi. Saldo awal & tanggalnya diubah di tab <a href="<?= e(url('/master?tab=opening')) ?>">Saldo Awal</a>.<?= $isEdit ? ' Kode, jenis, dan perhitungan saldo tidak dapat diubah setelah rekening dibuat.' : '' ?></p>
 </section>
 <section class="card card-flush">
-  <?= $searchBar('Cari rekening (kode / nama / jenis / status)…') ?>
   <div class="table-wrap"><table class="tbl">
     <thead><tr><th>Rekening</th><th>Jenis</th><th class="r">Transaksi</th><th>Status</th><th class="r">Aksi</th></tr></thead>
     <tbody>
@@ -185,23 +184,22 @@ $showLimit = $isEdit && ($edit['kind'] === 'facility' || $edit['credit_limit'] !
   <div class="card-head"><h2>Tambah rekening lawan</h2></div>
   <form method="post" action="<?= e(url('/master/counterparties')) ?>" class="filters">
     <?= csrf_field() ?>
-    <div class="field grow"><label for="ncp">Nama customer / supplier (Pihak)</label><input class="input" id="ncp" name="party" list="cpParties" maxlength="255" placeholder="mis. PT. Contoh Abadi" autocomplete="off"></div>
+    <div class="field grow"><label for="ncp">Nama supplier / customer (Pihak)</label><input class="input" id="ncp" name="party" list="cpParties" maxlength="255" placeholder="mis. CV Mount Dragon" autocomplete="off"></div>
     <div class="field" style="flex:0 1 150px"><label for="ncb">Nama bank</label><input class="input" id="ncb" name="bank" maxlength="80" required placeholder="mis. BCA" autocomplete="off"></div>
-    <div class="field" style="flex:0 1 190px"><label for="ncn">No. rekening</label><input class="input" id="ncn" name="account_no" maxlength="40" inputmode="numeric" placeholder="mis. 1234567890" autocomplete="off"></div>
+    <div class="field" style="flex:0 1 190px"><label for="ncn">No. rekening</label><input class="input" id="ncn" name="account_no" maxlength="40" inputmode="numeric" placeholder="mis. 123645" autocomplete="off"></div>
     <div class="field grow"><label for="nch">Nama pemilik rekening</label><input class="input" id="nch" name="account_holder" maxlength="160" placeholder="mis. Agus Djoko" autocomplete="off"></div>
     <div class="field" style="flex:0 0 auto"><button class="btn" type="submit">Tambah</button></div>
   </form>
   <datalist id="cpParties"><?php foreach (($parties ?? []) as $pt): ?><option value="<?= e($pt['name']) ?>"><?php endforeach; ?></datalist>
-  <p class="help mt-1 mb-0">Satu rekening lawan terdiri dari <b>Pihak</b> (customer/supplier dari tab <a href="<?= e(url('/master?tab=parties')) ?>">Customer</a>), <b>bank</b>, <b>no. rekening</b>, dan <b>nama pemilik rekening</b> (a.n. di buku tabungan, boleh berbeda dari Pihak). Daftar ini menjadi pilihan dropdown <b>Bank / rekening pihak</b> di formulir transaksi (hanya terlihat Super Admin); memilih Pihak di formulir mengisi rekeningnya otomatis, dan sebaliknya. Teks bank + no. yang dipilih disalin ke transaksi; mengubah teks di sini ikut memperbarui transaksi yang memakainya. Kolom <b>Pihak</b> bisa diubah langsung di tabel (lalu klik Simpan): pilih nama yang sudah ada untuk mengalihkan rekening, atau ketik nama baru untuk mengganti nama pihak. Rekening yang dinonaktifkan tidak muncul lagi di dropdown, tetapi transaksi lama tetap utuh.</p>
+  <p class="help mt-1 mb-0"><b>Satu Pihak boleh punya beberapa rekening</b>: klik “+ Rekening” di barisnya, isi bank dan nomor, lalu Tambah. Satu rekening lawan terdiri dari <b>Pihak</b> (supplier/customer), <b>bank</b>, <b>no. rekening</b>, dan <b>nama pemilik rekening</b> (a.n. di buku tabungan, boleh berbeda dari Pihak). Daftar ini menjadi pilihan dropdown <b>Bank / rekening pihak</b> di formulir transaksi (hanya terlihat Super Admin). Teks bank + no. yang dipilih disalin ke transaksi; mengubah teks di sini ikut memperbarui transaksi yang memakainya. Kolom <b>Pihak</b> bisa diubah langsung: pilih nama yang sudah ada untuk mengalihkan rekening, atau ketik nama baru untuk mengganti nama pihak. Rekening yang dinonaktifkan tidak muncul lagi di dropdown, tetapi transaksi lama tetap utuh.</p>
 </section>
 <section class="card card-flush">
-  <?= $searchBar('Cari rekening lawan (pihak / bank / no. rekening / pemilik)…') ?>
   <div class="table-wrap"><table class="tbl">
-    <thead><tr><th>Pihak (customer / supplier)</th><th>Bank / rekening pihak</th><th>Nama pemilik rekening</th><th class="r">Transaksi</th><th>Aktif</th><th class="r">Aksi</th></tr></thead>
+    <thead><tr><th>Pihak (supplier / customer)</th><th>Bank / rekening pihak</th><th>Nama pemilik rekening</th><th class="r">Transaksi</th><th>Aktif</th><th class="r">Aksi</th></tr></thead>
     <tbody>
     <?php foreach ($rows as $r): $fid = 'mq' . (int) $r['id']; ?>
       <tr>
-        <td><?= $rowForm($fid, url('/master/counterparties/' . (int) $r['id'])) ?><input form="<?= $fid ?>" class="input" name="party" list="cpParties" value="<?= e((string) ($r['party_name'] ?? '')) ?>" maxlength="255" autocomplete="off" aria-label="Pihak (customer / supplier)" placeholder="—"></td>
+        <td><?= $rowForm($fid, url('/master/counterparties/' . (int) $r['id'])) ?><input form="<?= $fid ?>" class="input" name="party" list="cpParties" value="<?= e((string) ($r['party_name'] ?? '')) ?>" maxlength="255" autocomplete="off" aria-label="Pihak (supplier / customer)" placeholder="—"></td>
         <td><input form="<?= $fid ?>" class="input" name="label" value="<?= e($r['label']) ?>" maxlength="255" required aria-label="Bank / rekening pihak"></td>
         <td><input form="<?= $fid ?>" class="input" name="account_holder" value="<?= e((string) ($r['account_holder'] ?? '')) ?>" maxlength="160" autocomplete="off" aria-label="Nama pemilik rekening" placeholder="—"></td>
         <td class="r num"><?= number_format((int) $r['n'], 0, ',', '.') ?>
@@ -211,7 +209,7 @@ $showLimit = $isEdit && ($edit['kind'] === 'facility' || $edit['credit_limit'] !
           <?php endif; ?>
         </td>
         <td><label class="check"><input form="<?= $fid ?>" type="checkbox" name="is_active" value="1" <?= $r['is_active'] ? 'checked' : '' ?>></label></td>
-        <td class="r nowrap"><?= $rowActions($fid, url('/master/counterparties/' . (int) $r['id'] . '/delete'), 'Hapus rekening lawan ' . $r['label'] . '?') ?></td>
+        <td class="r nowrap"><?php if ((string) ($r['party_name'] ?? '') !== ''): ?><button type="button" class="btn btn-ghost btn-sm" data-cp-add="<?= e((string) $r['party_name']) ?>" title="Tambah rekening lain untuk <?= e((string) $r['party_name']) ?>">+ Rekening</button> <?php endif; ?><?= $rowActions($fid, url('/master/counterparties/' . (int) $r['id'] . '/delete'), 'Hapus rekening lawan ' . $r['label'] . '?') ?></td>
       </tr>
     <?php endforeach; ?>
     <?php if (!$rows): ?><tr><td colspan="6" class="muted">Belum ada rekening lawan.</td></tr><?php endif; ?>
@@ -229,7 +227,6 @@ $showLimit = $isEdit && ($edit['kind'] === 'facility' || $edit['credit_limit'] !
   <p class="help mt-1 mb-0">Daftar ini menjadi pilihan <b>Nama supplier / vendor / pihak pemberi hutang</b> di formulir Hutang (semua jenis: Usaha, Direksi, Lain-lain — nama direksi atau pihak lain juga ditambahkan di sini). Mengubah nama di sini ikut memperbarui hutang yang memakainya. Supplier yang dinonaktifkan tidak muncul lagi di dropdown, tetapi hutang lama tetap utuh.</p>
 </section>
 <section class="card card-flush">
-  <?= $searchBar('Cari supplier…') ?>
   <div class="table-wrap"><table class="tbl">
     <thead><tr><th>Nama supplier</th><th class="r">Hutang</th><th>Aktif</th><th class="r">Aksi</th></tr></thead>
     <tbody>
@@ -256,7 +253,6 @@ $showLimit = $isEdit && ($edit['kind'] === 'facility' || $edit['credit_limit'] !
   <p class="help mt-1 mb-0">Daftar ini menjadi pilihan <b>Pihak (penerima/pembayar)</b> di formulir Transaksi. Customer juga dapat ditambah langsung dari dropdown di formulir itu. Mengubah nama di sini ikut memperbarui transaksi yang memakainya. Customer yang dinonaktifkan tidak muncul lagi di dropdown, tetapi transaksi lama tetap utuh.</p>
 </section>
 <section class="card card-flush">
-  <?= $searchBar('Cari customer…') ?>
   <div class="table-wrap"><table class="tbl">
     <thead><tr><th>Nama customer</th><th class="r">Transaksi</th><th>Aktif</th><th class="r">Aksi</th></tr></thead>
     <tbody>
@@ -287,7 +283,6 @@ foreach ($rows as $r) {
   <div class="card stat"><div class="k">Total pemakaian awal pinjaman</div><div class="v num"><?= e(money($totLoan)) ?></div></div>
 </div>
 <section class="card card-flush">
-  <?= $searchBar('Cari saldo awal (kode / nama rekening)…') ?>
   <div class="table-wrap"><table class="tbl">
     <thead><tr><th>Kode</th><th>Nama</th><th>Tanggal saldo awal</th><th class="r">Saldo awal (Rp)</th><th class="r">Transaksi</th><th class="r">Saldo sekarang</th><th class="r">Aksi</th></tr></thead>
     <tbody>
@@ -312,7 +307,6 @@ foreach ($rows as $r) {
   <p class="mb-0">Kolom “Kategori Biaya” di Excel berupa teks bebas. Tabel ini memetakan setiap teks mentah ke <b>kategori</b> dan <b>proyek</b>. Mengubah pemetaan langsung memperbarui semua transaksi dengan teks mentah tersebut dan tercatat di audit log.</p>
 </section>
 <section class="card card-flush">
-  <?= $searchBar('Cari teks Excel, kategori, atau proyek…') ?>
   <div class="table-wrap"><table class="tbl">
     <thead><tr><th>Teks Excel</th><th class="r">Transaksi</th><th>Kategori</th><th>Proyek</th><th class="r">Aksi</th></tr></thead>
     <tbody>

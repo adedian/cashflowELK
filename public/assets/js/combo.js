@@ -2,8 +2,11 @@
  *  - SEMUA <select> (kecuali [multiple] / [data-no-combo]) otomatis menjadi dropdown berpencarian; select asli tetap ada & ikut terkirim,
  *    sehingga formulir tanpa JavaScript tetap berfungsi. Mendukung <optgroup>, atribut form="...", dan event 'change'.
  *  - <select data-combo-create="/api/..."> : bila ketikan tidak ada di daftar, muncul pilihan "Tambah ..." (membuat entri master lewat API).
+ *  - <select data-combo-create-event> : sama, tetapi memicu event 'combo:create' {detail:{name}} pada select; halaman yang menyimpannya.
  *  - <div data-combo-remote="url"> : daftar dimuat dari server (No. Invoice/PO), mengikuti jenis transaksi. Berisi <input type="hidden" class="combo-value">.
- *    Memicu event 'combo:pick' (detail = item | null); API: el.comboApi.clear(), .reload(), .value().
+ *    Memicu event 'combo:pick' (detail = item | null); API: el.comboApi.clear(), .reload(), .value(), .set(item).
+ *    Dengan atribut data-combo-create-event: ketikan yang tidak cocok menampilkan "+ Tambah “…” sebagai baru" → event 'combo:create'
+ *    {detail:{name}} pada div itu; halaman yang menyimpan lalu memanggil el.comboApi.set(item).
  * Daftar memakai posisi 'fixed' agar tidak terpotong tabel/modal, dan otomatis naik ke atas bila ruang bawah sempit.
  */
 (function () {
@@ -116,6 +119,7 @@
     var lbl = sel.getAttribute('aria-label') || (sel.id && document.querySelector('label[for="' + sel.id + '"]') ? document.querySelector('label[for="' + sel.id + '"]').textContent.replace('*', '').trim() : '');
     var ui = build(sel.getAttribute('data-combo-placeholder') || 'Ketik untuk mencari…', lbl);
     var createUrl = sel.getAttribute('data-combo-create');
+    var createEvt = sel.hasAttribute('data-combo-create-event');   // pilihan "Tambah …" memicu event 'combo:create' (detail.name) alih-alih memanggil API
     // wadah mewarisi gaya sebaris select (lebar/min-width) agar tata letak tidak berubah
     if (sel.style.cssText) ui.wrap.style.cssText = sel.style.cssText;
     ui.input.style.width = '100%';
@@ -128,6 +132,7 @@
     function readOptions() {
       var out = [];
       Array.prototype.forEach.call(sel.children, function (c) {
+        if (c.hidden) return;   // opsi yang disaring halaman (mis. rekening milik Pihak lain)
         if (c.tagName === 'OPTGROUP') {
           out.push({ group: c.label });
           Array.prototype.forEach.call(c.children, function (o) { out.push({ value: o.value, text: o.textContent.trim(), sub: o.getAttribute('data-sub') || '', disabled: o.disabled }); });
@@ -163,12 +168,17 @@
         ui.list.appendChild(li);
         if (o.value !== '') n++;
       });
-      if (createUrl && q && !exact) {
+      if ((createUrl || createEvt) && q && !exact) {
         var raw = ui.input.value.trim();
         var add = el('li', 'combo-opt combo-add');
         add.setAttribute('role', 'option');
         add.appendChild(el('div', 'combo-t', '+ Tambah “' + raw + '” sebagai baru'));
-        add.addEventListener('mousedown', function () { create(raw); });
+        add.addEventListener('mousedown', function () {
+          if (createUrl) { create(raw); return; }
+          // tanpa API sendiri: halaman yang menangani (kategori/proyek per baris, bank/rekening)
+          pop.close(); sync();
+          sel.dispatchEvent(new CustomEvent('combo:create', { bubbles: true, detail: { name: raw } }));
+        });
         ui.list.appendChild(add);
       } else if (!n) {
         ui.list.appendChild(el('li', 'combo-empty', q ? 'Tidak ada yang cocok dengan “' + q + '”.' : 'Daftar kosong.'));
@@ -191,14 +201,12 @@
       });
       window.ELK.api(createUrl, { method: 'POST', form: body }).then(function (j) {
         if (!j || !j.ok) { ui.list.textContent = ''; ui.list.appendChild(el('li', 'combo-empty combo-error', (j && j.error) || 'Gagal menambahkan.')); return; }
-        // j.name = teks tampilan; j.value = nilai opsi bila berbeda (mis. id kategori); selain itu nilai = nama
-        var val = j.value != null ? String(j.value) : j.name, opt = null;
-        Array.prototype.forEach.call(sel.options, function (o) { if (!opt && o.value !== '' && o.value.toLowerCase() === val.toLowerCase()) opt = o; });
-        if (!opt) { opt = new Option(j.name, val); sel.appendChild(opt); }
-        if (j.party) opt.setAttribute('data-party', j.party);
-        if (j.created && window.ELK.toast) window.ELK.toast('“' + j.name + '” ditambahkan ke master' + (j.kind_label ? ' (jenis: ' + j.kind_label + ' — ubah di Master Data → Kategori bila perlu)' : '') + '.', 'success', j.kind_label ? 5000 : 2500);
-        sel.dispatchEvent(new CustomEvent('combo:created', { bubbles: true, detail: { value: val, name: j.name, created: !!j.created, data: j } }));
-        choose(opt.value);
+        // API yang mengembalikan id (mis. supplier) → nilai opsi = id; selain itu nilai opsi = nama (pihak)
+        var byId = j.id !== undefined && j.id !== null && sel.getAttribute('data-combo-create-value') !== 'name', val = byId ? String(j.id) : j.name, exists = false;
+        Array.prototype.forEach.call(sel.options, function (o) { if (byId ? o.value === val : o.value.toLowerCase() === j.name.toLowerCase()) { exists = true; val = o.value; } });
+        if (!exists) sel.appendChild(new Option(j.name, val));
+        if (j.created && window.ELK.toast) window.ELK.toast('“' + j.name + '” ditambahkan ke master.', 'success', 2500);
+        choose(val);
       }).catch(function () { ui.list.textContent = ''; ui.list.appendChild(el('li', 'combo-empty combo-error', 'Koneksi terputus — gagal menambahkan.')); });
     }
     var pop = popup(ui, function () { render(''); }, render, function () { sync(); });
@@ -213,7 +221,9 @@
 
   /* ---------- daftar dari server (No. Invoice/PO) ---------- */
   function enhanceRemote(root) {
-    if (root.comboApi) return;   // sudah diubah (baris uraian baru memanggil scan() lagi)
+    if (root.__combo) return;
+    root.__combo = true;
+    var createEvt = root.hasAttribute('data-combo-create-event');
     var hidden = root.querySelector('.combo-value');
     var url = root.getAttribute('data-combo-remote');
     var dirName = root.getAttribute('data-dir-name') || 'direction';
@@ -227,6 +237,9 @@
     try { current = JSON.parse(root.getAttribute('data-selected') || 'null'); } catch (e) { current = null; }
 
     function dir() { var r = document.querySelector('input[name="' + dirName + '"]:checked'); return r ? r.value : ''; }
+    // Pihak yang sedang dipilih di formulir (bila ada): daftar hanya memuat tagihan milik pihak itu
+    var partyId = root.getAttribute('data-party-id') || '';
+    function party() { var p = partyId ? document.getElementById(partyId) : null; return p && p.value ? p.value.trim() : ''; }
     function sync() { ui.input.value = current ? current.title + (current.party ? ' · ' + current.party : '') : ''; ui.clear.hidden = !hidden.value; }
     function pick(item, silent) {
       if (silent === true && item === null) { sync(); return; }       // tutup tanpa memilih: pulihkan teks
@@ -236,15 +249,31 @@
       root.dispatchEvent(new CustomEvent('combo:pick', { bubbles: true, detail: item }));
     }
     function msg(text, cls) { ui.list.textContent = ''; ui.list.appendChild(el('li', cls || 'combo-empty', text)); }
-    function render(items, q) {
+    function render(items, q, by) {
       ui.list.textContent = '';
+      if (by) { var note = el('li', 'combo-group', 'Tagihan ' + by + ' saja · kosongkan Pihak untuk melihat semua'); note.setAttribute('role', 'presentation'); ui.list.appendChild(note); }
       var none = el('li', 'combo-opt combo-none');
       none.setAttribute('role', 'option');
       none.appendChild(el('div', 'combo-t', '— tanpa referensi —'));
       none.addEventListener('mousedown', function () { pick(null); pop.close(); });
       if (!q) ui.list.appendChild(none);
-      if (!items.length && partyVal() && !q) { ui.list.appendChild(el('li', 'combo-empty', 'Tidak ada referensi milik “' + partyVal() + '” yang masih memiliki sisa. Kosongkan kolom Pihak untuk melihat semua.')); place(ui); return; }
-      if (!items.length) { ui.list.appendChild(el('li', 'combo-empty', q ? 'Tidak ada referensi yang cocok dengan “' + q + '”.' : (dir() === 'in' ? 'Belum ada Piutang atau item Proyeksi penerimaan yang masih memiliki sisa.' : 'Belum ada Hutang atau item Proyeksi pengeluaran yang masih memiliki sisa.'))); place(ui); return; }
+      var addNew = function () {
+        // ketikan yang belum ada: tawarkan membuat Hutang/Piutang baru (ditangani halaman lewat event 'combo:create')
+        var raw = ui.input.value.trim();
+        if (!createEvt || !q || !raw) return;
+        var lq = raw.toLowerCase();
+        if (items.some(function (it) { return String(it.ref_no || '').toLowerCase() === lq || String(it.title || '').toLowerCase() === lq; })) return;
+        var add = el('li', 'combo-opt combo-add');
+        add.setAttribute('role', 'option');
+        add.appendChild(el('div', 'combo-t', '+ Tambah “' + raw + '” sebagai baru'));
+        add.addEventListener('mousedown', function () {
+          pop.close(); sync();
+          root.dispatchEvent(new CustomEvent('combo:create', { bubbles: true, detail: { name: raw } }));
+        });
+        ui.list.appendChild(add);
+      };
+      if (!items.length && by) { ui.list.appendChild(el('li', 'combo-empty', q ? 'Tidak ada tagihan ' + by + ' yang cocok dengan “' + q + '”.' : 'Tidak ada ' + (dir() === 'in' ? 'piutang' : 'hutang') + ' ' + by + ' yang masih memiliki sisa. Kosongkan Pihak untuk melihat semua tagihan.')); addNew(); place(ui); return; }
+      if (!items.length) { ui.list.appendChild(el('li', 'combo-empty', q ? 'Tidak ada referensi yang cocok dengan “' + q + '”.' : (dir() === 'in' ? 'Belum ada Piutang atau item Proyeksi penerimaan yang masih memiliki sisa.' : 'Belum ada Hutang atau item Proyeksi pengeluaran yang masih memiliki sisa.'))); addNew(); place(ui); return; }
       var group = null;
       items.forEach(function (it) {
         if (it.group !== group) { group = it.group; var g = el('li', 'combo-group', group); g.setAttribute('role', 'presentation'); ui.list.appendChild(g); }
@@ -263,19 +292,21 @@
         li.addEventListener('mousedown', function () { pick(it); pop.close(); });
         ui.list.appendChild(li);
       });
+      addNew();
       place(ui);
     }
     function load(q) {
       var d = dir();
       var my = ++seq;
       msg('Memuat daftar…', 'combo-empty combo-loading');
-      var u = ELKurl(url) + '?dir=' + encodeURIComponent(d) + '&q=' + encodeURIComponent(q || '') + (tx ? '&tx=' + encodeURIComponent(tx) : '') + (partyVal() ? '&party=' + encodeURIComponent(partyVal()) : '');
+      var by = party();
+      var u = ELKurl(url) + '?dir=' + encodeURIComponent(d) + '&q=' + encodeURIComponent(q || '') + (tx ? '&tx=' + encodeURIComponent(tx) : '') + (by ? '&party=' + encodeURIComponent(by) : '');
       fetch(u, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } })
         .then(function (r) { if (r.status === 401) { window.location.href = ELKurl('/login'); return null; } return r.json().catch(function () { return null; }); })
         .then(function (j) {
           if (my !== seq || j === null) return;
           if (!j || !j.ok) { msg((j && j.error) || 'Daftar referensi gagal dimuat. Coba lagi.', 'combo-empty combo-error'); return; }
-          render(j.items || [], q || '');
+          render(j.items || [], q || '', j.party || '');
         })
         .catch(function () { if (my === seq) msg('Koneksi terputus — daftar referensi gagal dimuat. Coba lagi.', 'combo-empty combo-error'); });
     }
@@ -284,7 +315,8 @@
     root.comboApi = {
       clear: function () { var had = !!hidden.value; current = null; hidden.value = ''; sync(); if (had) root.dispatchEvent(new CustomEvent('combo:pick', { bubbles: true, detail: null })); },
       reload: function () { if (!ui.list.hidden) load(''); },
-      value: function () { return hidden.value; }
+      value: function () { return hidden.value; },
+      set: function (item) { pick(item || null); }
     };
     sync();
   }

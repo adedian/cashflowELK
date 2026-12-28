@@ -171,7 +171,9 @@ final class LedgerService
      * debit/credit/category_id/project_id = milik baris; tx_debit/tx_credit = milik transaksi (arah masuk/keluar).
      */
     public const LINE_ROWS = '(SELECT t0.id, COALESCE(i.line_no, 0) AS line_no, t0.account_id, t0.tx_date, t0.seq, t0.voided_at,
-        t0.voucher_code, t0.counterparty, t0.ref_no, t0.category_raw, t0.note, t0.flag, t0.incomplete, t0.debit AS tx_debit, t0.credit AS tx_credit,
+        t0.voucher_code, t0.counterparty, t0.category_raw, t0.flag, t0.incomplete, t0.debit AS tx_debit, t0.credit AS tx_credit,
+        IF(i.id IS NULL, t0.ref_no, i.ref_no) AS ref_no,
+        IF(i.id IS NULL OR i.note IS NULL OR i.note = \'\', t0.note, i.note) AS note,
         IF(i.id IS NULL, t0.description, i.description) AS line_desc,
         IF(i.id IS NULL, t0.category_id, i.category_id) AS category_id,
         IF(i.id IS NULL, t0.project_id, i.project_id) AS project_id,
@@ -407,7 +409,7 @@ final class LedgerService
                  LEFT JOIN transactions sx ON sx.id = t.mirror_of LEFT JOIN accounts sa ON sa.id = sx.account_id
                  WHERE t.id IN ($in)"
             ) as $r) {
-                // mutasi lawan otomatis (mirror_of): kolom Rekening Lawan menampilkan REKENING SUMBER mutasi asal (diturunkan saat tampil,
+                // mutasi lawan otomatis (mirror_of): kolom Rekening Lawan menampilkan REKENING SUMBER transaksi asal (diturunkan saat tampil,
                 // jadi data lama ikut benar); Pihak yang tersimpan pada mutasi itu dipakai bila ada
                 if (!empty($r['mirror_of']) && trim((string) ($r['counterparty'] ?? '')) === '' && $r['src_account_name'] !== null) {
                     $r['counterparty'] = $r['src_account_name'];
@@ -441,7 +443,7 @@ final class LedgerService
                 $items = [];
                 $hasLineRef = [];   // transaksi yang uraiannya punya No. Invoice/PO sendiri
                 foreach (Db::all(
-                    "SELECT i.transaction_id AS tid, i.line_no, i.description, i.amount, i.ref_no, c.name AS cn, c.kind AS ck, p.name AS pn
+                    "SELECT i.transaction_id AS tid, i.line_no, i.description, i.amount, i.ref_no, i.note, c.name AS cn, c.kind AS ck, p.name AS pn
                      FROM transaction_items i LEFT JOIN categories c ON c.id = i.category_id LEFT JOIN projects p ON p.id = i.project_id
                      WHERE i.transaction_id IN ($in)"
                 ) as $r) {
@@ -464,8 +466,8 @@ final class LedgerService
                         $row['category_name'] = $it['cn'];
                         $row['category_kind'] = $it['ck'];
                         $row['project_name'] = $it['pn'];
-                        // No. Invoice/PO = milik uraian ini saja (bukan gabungan seluruh transaksi); data lama tanpa referensi per uraian memakai teks transaksi
-                        $row['ref_no'] = trim((string) ($it['ref_no'] ?? '')) !== '' ? $it['ref_no'] : (isset($hasLineRef[$id]) ? null : $row['ref_no']);
+                        $row['ref_no'] = $it['ref_no'];   // No. Invoice/PO & catatan milik baris (catatan kosong → catatan transaksi)
+                        $row['note'] = ($it['note'] ?? '') !== '' ? $it['note'] : $row['note'];
                         $row['debit'] = $isIn ? bcadd((string) $it['amount'], '0', 2) : '0.00';
                         $row['credit'] = $isIn ? '0.00' : bcadd((string) $it['amount'], '0', 2);
                     }
@@ -515,8 +517,11 @@ final class LedgerService
         $dates = array_column($live, 'tx_date');
         $min = min($dates);
         $max = max($dates);
-        $sign = $acc['balance_mode'] === 'asset' ? 'debit - credit' : 'credit - debit';
-        $prefix = bcadd((string) $acc['opening_balance'], (string) Db::val(
+        // Tampilan saldo berjalan: debit selalu menambah, kredit selalu mengurangi. Rekening pinjaman = −pemakaian, jadi saldo awalnya
+        // dibalik tandanya (penarikan/kredit membuat saldo makin minus; pembayaran/debit menaikkannya, plus bila dibayar berlebih).
+        $sign = 'debit - credit';
+        $open0 = $acc['balance_mode'] === 'asset' ? (string) $acc['opening_balance'] : bcmul((string) $acc['opening_balance'], '-1', 2);
+        $prefix = bcadd($open0, (string) Db::val(
             "SELECT COALESCE(SUM($sign), 0) FROM transactions WHERE account_id = ? AND voided_at IS NULL AND tx_date < ?",
             [$accountId, $min]
         ), 2);
@@ -532,7 +537,7 @@ final class LedgerService
         $after = [];
         $lineIds = array_map('intval', array_unique(array_column(array_filter($live, static fn($r) => (int) ($r['line_no'] ?? 0) > 0), 'id')));
         if ($lineIds) {
-            $acc1 = $acc['balance_mode'] === 'asset' ? 1 : -1;
+            $acc1 = 1;
             foreach (Db::all('SELECT i.transaction_id AS tid, i.line_no, i.amount, (t.debit <> 0) AS is_in FROM transaction_items i JOIN transactions t ON t.id = i.transaction_id WHERE i.transaction_id IN (' . implode(',', $lineIds) . ')') as $r) {
                 $eff = bcmul((string) $r['amount'], (string) ($acc1 * ((int) $r['is_in'] === 1 ? 1 : -1)), 2);
                 $after[(int) $r['tid']][(int) $r['line_no']] = $eff;

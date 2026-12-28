@@ -14,6 +14,14 @@ function e($value): string
     return htmlspecialchars((string) ($value ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
+/** Label rekening pihak untuk tampilan/cetak: tanpa akhiran " a.n. <nama pemilik>" (nilai tersimpan tetap label lengkap). */
+function cp_label($label): string
+{
+    $s = trim((string) ($label ?? ''));
+    $t = trim((string) preg_replace('/\s+a\.n\.\s.*$/iu', '', $s));
+    return $t !== '' ? $t : $s;
+}
+
 function base_path(): string
 {
     return rtrim((string) env('APP_BASE', ''), '/');
@@ -33,7 +41,7 @@ function asset(string $path): string
 
 /**
  * Format Rupiah dari string desimal (tidak memakai float).
- * Contoh: "1250000" -> "Rp 1.250.000"; "-14798.51" -> "-Rp 14.798,51".
+ * Selalu 2 angka di belakang koma. Contoh: "1250000" -> "Rp 1.250.000,00"; "-14798.51" -> "-Rp 14.798,51".
  */
 function money($value, bool $prefix = true): string
 {
@@ -47,7 +55,7 @@ function money($value, bool $prefix = true): string
     }
     [$int, $dec] = explode('.', $v);
     $int = preg_replace('/\B(?=(\d{3})+(?!\d))/', '.', $int);
-    $out = $int . ($dec !== '00' ? ',' . $dec : '');
+    $out = $int . ',' . $dec;   // selalu 2 angka di belakang koma: 100.000 -> 100.000,00
     if ($neg && (float) $v == 0.0) {
         $neg = false;
     }
@@ -169,6 +177,23 @@ function is_admin(): bool
 {
     $u = \App\Core\Auth::user();
     return $u !== null && $u['role'] === 'super_admin';
+}
+
+/** Hak akses pengguna saat ini untuk "modul.aksi" (bawaan peran + penyesuaian per pengguna; Super Admin selalu boleh). */
+function can(string $key): bool
+{
+    return \App\Core\Permissions::can(\App\Core\Auth::user(), $key);
+}
+
+/** Boleh salah satu dari beberapa hak akses. */
+function can_any(array $keys): bool
+{
+    return \App\Core\Permissions::canAny(\App\Core\Auth::user(), $keys);
+}
+
+function role_label(string $role): string
+{
+    return \App\Core\Permissions::roleLabel($role);
 }
 
 /**

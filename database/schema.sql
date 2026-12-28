@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
   username      VARCHAR(50)  NOT NULL,
   full_name     VARCHAR(120) NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
-  role          ENUM('viewer','super_admin') NOT NULL,
+  role          ENUM('viewer','accounting','super_admin') NOT NULL,
   status        ENUM('active','disabled') NOT NULL DEFAULT 'active',
   must_change_password TINYINT(1) NOT NULL DEFAULT 0,
   last_login_at DATETIME NULL,
@@ -16,6 +16,15 @@ CREATE TABLE IF NOT EXISTS users (
   updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uq_users_username (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS user_permissions (
+  user_id    INT UNSIGNED NOT NULL,
+  perm_key   VARCHAR(60)  NOT NULL COMMENT 'modul.aksi, mis. debt_usaha.create',
+  effect     ENUM('allow','deny') NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, perm_key),
+  CONSTRAINT fk_up_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS login_attempts (
@@ -46,6 +55,8 @@ CREATE TABLE IF NOT EXISTS accounts (
   show_on_dashboard TINYINT(1) NOT NULL DEFAULT 1,
   viewer_can_see_no TINYINT(1) NOT NULL DEFAULT 1 COMMENT '1 = Viewer boleh melihat nomor lengkap',
   sort_order     SMALLINT NOT NULL DEFAULT 0,
+  voucher_prefix_in  VARCHAR(10) NULL COMMENT 'awalan kode bukti otomatis untuk mutasi masuk (kosong = BM)',
+  voucher_prefix_out VARCHAR(10) NULL COMMENT 'awalan kode bukti otomatis untuk mutasi keluar (kosong = BK)',
   is_active       TINYINT(1) NOT NULL DEFAULT 1,
   created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -77,7 +88,7 @@ CREATE TABLE IF NOT EXISTS projects (
 -- master rekening pihak lawan (dropdown "Bank / rekening pihak" di formulir transaksi)
 CREATE TABLE IF NOT EXISTS counterparty_accounts (
   id         INT UNSIGNED NOT NULL AUTO_INCREMENT,
-  label      VARCHAR(255) NOT NULL COMMENT 'mis. "BCA 0490393030 a.n. PT Contoh"',
+  label      VARCHAR(255) NOT NULL COMMENT 'mis. "BCA 1234567890 a.n. PT Contoh"',
   party_id   INT UNSIGNED NULL COMMENT 'pemilik rekening (parties.id); NULL = belum dihubungkan',
   bank_name  VARCHAR(80) NULL,
   account_no VARCHAR(40) NULL,
@@ -132,6 +143,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   items               TEXT NULL COMMENT 'JSON [{description,amount}] rincian uraian; debit/credit = Σ amount',
   note                TEXT NULL,
   ref_no              VARCHAR(190) NULL,
+  mirror_of           BIGINT UNSIGNED NULL COMMENT 'transaksi asal; terisi = mutasi lawan otomatis (tak diubah/dibatalkan sendiri)',
   debit               DECIMAL(18,2) NOT NULL DEFAULT 0.00,
   credit              DECIMAL(18,2) NOT NULL DEFAULT 0.00,
   flag                VARCHAR(190) NULL COMMENT 'catatan tinjauan (duplikat dicurigai, tanggal tidak ada di Excel, dll.)',
@@ -161,6 +173,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   KEY ix_tx_craw (category_raw),
   KEY ix_tx_void (voided_at, debit, credit),
   KEY ix_tx_batch (import_batch_id),
+  KEY ix_tx_mirror (mirror_of),
   CONSTRAINT fk_tx_acct  FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT,
   CONSTRAINT fk_tx_cat   FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT,
   CONSTRAINT fk_tx_proj  FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE RESTRICT,
@@ -178,8 +191,9 @@ CREATE TABLE IF NOT EXISTS transaction_items (
   description    VARCHAR(500) NOT NULL,
   category_id    INT UNSIGNED NULL,
   project_id     INT UNSIGNED NULL,
-  source_ref     VARCHAR(30)  NULL COMMENT 'lampiran: debt:ID | invoice:ID | forecast:ID',
-  ref_no         VARCHAR(190) NULL COMMENT 'nomor lampiran (SJ / invoice / PO) untuk tampilan',
+  source_ref     VARCHAR(30) NULL COMMENT 'sumber No. Invoice/PO baris ini: debt:ID | invoice:ID | forecast:ID',
+  ref_no         VARCHAR(190) NULL COMMENT 'nomor dokumen sumber (tampilan)',
+  note           VARCHAR(500) NULL COMMENT 'catatan baris',
   pph_pct        DECIMAL(6,3) NULL COMMENT 'persentase potongan PPh bila baris ini baris potongan PPh otomatis; NULL = baris biasa',
   amount         DECIMAL(18,2) NOT NULL,
   PRIMARY KEY (id),
@@ -205,6 +219,10 @@ CREATE TABLE IF NOT EXISTS invoices (
   due_note     VARCHAR(30) NULL COMMENT 'mis. CASH / Trial bila jatuh tempo bukan tanggal',
   salesperson  VARCHAR(40) NULL,
   invoice_no   VARCHAR(80) NULL,
+  proforma_no  VARCHAR(80)  NULL COMMENT 'No. Proforma Invoice',
+  proforma_date DATE NULL COMMENT 'Tanggal Proforma Invoice',
+  tax_no       VARCHAR(100) NULL COMMENT 'Faktur Pajak (nama / nomor)',
+  tax_date     DATE NULL COMMENT 'Tanggal Faktur Pajak',
   amount       DECIMAL(18,2) NOT NULL DEFAULT 0.00,
   paid         DECIMAL(18,2) NOT NULL DEFAULT 0.00,
   paid_date    DATE NULL,
@@ -242,6 +260,7 @@ CREATE TABLE IF NOT EXISTS forecast_items (
   source_row    INT UNSIGNED NULL,
   import_batch_id INT UNSIGNED NULL,
   is_active     TINYINT(1) NOT NULL DEFAULT 1,
+  calc_off      TINYINT(1) NOT NULL DEFAULT 0 COMMENT '1 = baris tidak ikut dihitung di Proyeksi (dicentang pengguna)',
   paid_at       DATETIME NULL COMMENT 'terisi = sudah dibayar (tidak lagi jadi pengingat)',
   paid_by       INT UNSIGNED NULL,
   closed_at     DATETIME NULL COMMENT 'sisa estimasi diakhiri (Selesai - Sisa Diakhiri)',
@@ -447,11 +466,6 @@ CREATE TABLE IF NOT EXISTS app_settings (
   PRIMARY KEY (k)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS number_seq (
-  k VARCHAR(40) NOT NULL,
-  n INT UNSIGNED NOT NULL DEFAULT 0,
-  PRIMARY KEY (k)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;
 

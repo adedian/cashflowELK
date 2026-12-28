@@ -6,7 +6,7 @@
     <form method="post" action="<?= e(url('/password')) ?>" novalidate>
       <?= csrf_field() ?>
       <div class="uline"><input type="password" name="current_password" placeholder="Password saat ini" autocomplete="current-password" required aria-label="Password saat ini"><span class="ico"><svg class="i"><use href="#i-lock"/></svg></span></div>
-      <div class="uline"><input type="password" name="new_password" placeholder="Password baru (min. 10 karakter, huruf + angka)" autocomplete="new-password" required minlength="10" aria-label="Password baru"><span class="ico"><svg class="i"><use href="#i-lock"/></svg></span></div>
+      <div class="uline"><input type="password" name="new_password" placeholder="Password baru" autocomplete="new-password" required aria-label="Password baru"><span class="ico"><svg class="i"><use href="#i-lock"/></svg></span></div>
       <div class="uline"><input type="password" name="password_confirm" placeholder="Ulangi password baru" autocomplete="new-password" required aria-label="Ulangi password baru"><span class="ico"><svg class="i"><use href="#i-lock"/></svg></span></div>
       <div style="display:flex;gap:10px;flex-wrap:wrap">
         <button class="btn" type="submit">Simpan password</button>

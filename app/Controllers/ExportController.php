@@ -11,6 +11,7 @@ use App\Export\HtmlPreview;
 use App\Export\PdfWriter;
 use App\Export\XlsxWriter;
 use App\Services\Audit;
+use App\Services\BuktiPrintService;
 
 /**
  * Cetak: setiap menu yang bisa dicetak membuka dialog pratinjau (PDF atau Excel) lalu mengunduh berkas yang dipilih.
@@ -26,6 +27,16 @@ final class ExportController extends Controller
         $admin = ($this->user()['role'] ?? '') === 'super_admin';
         if (!$admin && setting('viewer_can_export', '1') !== '1') {
             throw new HttpException('Cetak/unduh dinonaktifkan untuk peran Anda.', 403);
+        }
+        // dokumen berisi data modul yang berizin: wajib boleh MELIHAT modul itu (hutang/piutang menurut jenis pada query)
+        $need = match ($doc) {
+            'transaksi', 'bukti' => 'transactions.view',
+            'hutang' => 'debt_' . \App\Controllers\DebtController::filtersFrom($this->req)['category'] . '.view',
+            'piutang', 'kartu_piutang' => 'invoice_' . (in_array($this->req->str('kind'), ['lampu', 'lain'], true) ? $this->req->str('kind') : 'proyek') . '.view',
+            default => null,
+        };
+        if ($need !== null && !$this->can($need)) {
+            throw new HttpException('Anda tidak memiliki hak akses untuk dokumen ini.', 403);
         }
     }
 
@@ -74,6 +85,17 @@ final class ExportController extends Controller
             'X-Frame-Options' => 'SAMEORIGIN',
             'Content-Security-Policy' => "frame-ancestors 'self'",
         ]);
+    }
+
+    /** Catat satu kali cetak bukti BK/BM (tombol Cetak / Unduh PDF di dialog Cetak); balasan = hitungan terbaru. */
+    public function printed(): Response
+    {
+        $this->guard('bukti');
+        $counts = BuktiPrintService::record(explode(',', $this->req->str('ids')));
+        if (!$counts) {
+            return $this->fail('Transaksi yang dipilih tidak ditemukan atau sudah dibatalkan.');
+        }
+        return $this->ok(['counts' => $counts]);
     }
 
     public function download(string $doc): Response

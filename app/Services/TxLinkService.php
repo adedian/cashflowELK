@@ -96,8 +96,8 @@ final class TxLinkService
             $own = (string) Db::val('SELECT COALESCE(SUM(p.amount), 0) FROM invoice_payments p JOIN transactions t ON t.id = p.transaction_id WHERE p.invoice_id = ? AND p.transaction_id = ? AND t.voided_at IS NULL', [$id, $ex]);
             $paid = bcsub((string) $i['paid'], $own, 2);
             return [
-                'type' => 'invoice', 'id' => $id, 'direction' => 'in', 'party' => str_starts_with((string) $i['customer'], '(tidak tercatat') ? null : $i['customer'], 'ref_no' => $i['invoice_no'],
-                'title' => (string) ($i['invoice_no'] ?: ($i['description'] ?: $i['customer'])), 'description' => $i['description'] ?: $i['project_name'],
+                'type' => 'invoice', 'id' => $id, 'direction' => 'in', 'party' => str_starts_with((string) $i['customer'], '(tidak tercatat') ? null : $i['customer'], 'ref_no' => $i['invoice_no'] ?: $i['proforma_no'],
+                'title' => (string) ($i['invoice_no'] ?: ($i['proforma_no'] ?: ($i['description'] ?: $i['customer']))), 'description' => $i['description'] ?: $i['project_name'],
                 'amount' => (string) $i['amount'], 'paid' => $paid, 'remaining' => bcsub((string) $i['amount'], $paid, 2), 'due' => $i['due_date'],
                 'account_id' => null,
                 'block' => (int) $i['paid_known'] !== 1 ? 'Status pembayaran piutang ini “Perlu konfirmasi” (tidak terbaca di Excel). Konfirmasi dulu lewat Ubah piutang.' : null,
@@ -325,6 +325,11 @@ final class TxLinkService
             $r['status'] = (int) $r['linked'] ? null : ForecastService::status($r, $r['realized']);
             // sisa yang diakhiri tidak lagi menjadi estimasi aktif: tidak dihitung ke saldo proyeksi (histori tetap tampil)
             $r['eff'] = $r['status'] === 'diakhiri' ? '0.00' : $r['left'];
+            // sisa di bawah Rp 500 (mis. 0,86 akibat pembulatan) dihilangkan dari Proyeksi: tidak tampil dan tidak dihitung
+            $r['tiny'] = ForecastService::isTiny($r['eff']);
+            if ($r['tiny']) {
+                $r['eff'] = '0.00';
+            }
         }
         unset($r);
         return $rows;
@@ -343,34 +348,25 @@ final class TxLinkService
         $want = [];   // nomor invoice (dinormalkan) => [id invoice, ...]
         $ids = [];
         foreach ($invoices as $i) {
-            $no = $norm($i['invoice_no'] ?? '');
-            if ($no !== '') {
-                $want[$no][] = (int) $i['id'];
+            if (((string) ($i['invoice_no'] ?? '')) !== '' || ((string) ($i['proforma_no'] ?? '')) !== '') {
                 $ids[] = (int) $i['id'];
             }
         }
         if (!$ids) {
             return [];
         }
-        $rows = [];
-        // 1) transaksi Mutasi Masuk yang No. lampiran-nya = nomor invoice (satu transaksi boleh memuat beberapa nomor, dipisah koma) — dicocokkan di PHP
-        foreach (Db::all("SELECT t.id, t.tx_date, t.voucher_code, t.debit, t.ref_no, a.name AS account FROM transactions t JOIN accounts a ON a.id = t.account_id
-                          WHERE t.voided_at IS NULL AND t.debit <> 0 AND t.ref_no IS NOT NULL AND t.ref_no <> '' ORDER BY t.tx_date, t.id") as $t) {
-            $tokens = array_unique(array_merge([$norm($t['ref_no'])], array_map($norm, explode(',', (string) $t['ref_no']))));
-            foreach ($tokens as $tk) {
-                foreach ($want[$tk] ?? [] as $iid) {
-                    $rows[$iid . ':' . $t['id']] = ['src' => $iid, 'id' => $t['id'], 'tx_date' => $t['tx_date'], 'voucher_code' => $t['voucher_code'], 'amt' => $t['debit'], 'debit' => $t['debit'], 'account' => $t['account']];
-                }
-            }
-        }
-        // 2) penerimaan yang dihubungkan lewat Transaksi (invoice_payments)
-        foreach (Db::all('SELECT p.invoice_id AS src, t.id, t.tx_date, t.voucher_code, p.amount AS amt, t.debit, a.name AS account
-                          FROM invoice_payments p JOIN transactions t ON t.id = p.transaction_id AND t.voided_at IS NULL AND t.debit <> 0 JOIN accounts a ON a.id = t.account_id
-                          WHERE p.invoice_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')', $ids) as $t) {
-            $rows[$t['src'] . ':' . $t['id']] = $t;
-        }
-        usort($rows, static fn($x, $y) => [$x['tx_date'], $x['id']] <=> [$y['tx_date'], $y['id']]);
-        return self::groupProofs($rows);
+        $in = implode(',', array_fill(0, count($ids), '?'));
+        return self::groupProofs(Db::all(
+            "SELECT DISTINCT i.id AS src, t.id, t.tx_date, t.voucher_code,
+                    COALESCE((SELECT SUM(p.amount) FROM invoice_payments p WHERE p.invoice_id = i.id AND p.transaction_id = t.id), t.debit) AS amt, t.debit, a.name AS account
+             FROM invoices i
+             JOIN transactions t ON t.voided_at IS NULL AND t.debit <> 0
+              AND ((t.ref_no IS NOT NULL AND t.ref_no <> '' AND LOWER(TRIM(t.ref_no)) IN (LOWER(TRIM(i.invoice_no)), LOWER(TRIM(i.proforma_no))))
+                   OR t.id IN (SELECT p.transaction_id FROM invoice_payments p WHERE p.invoice_id = i.id))
+             JOIN accounts a ON a.id = t.account_id
+             WHERE i.id IN ($in) ORDER BY t.tx_date, t.id",
+            $ids
+        ));
     }
 
     /**
@@ -443,11 +439,16 @@ final class TxLinkService
     /**
      * @return array<int,array<string,mixed>> item pilihan; 'group' menandai jenis sumber (Piutang | Hutang | Proyeksi)
      */
-    public static function options(string $dir, string $q, ?int $exceptTx, int $limit = 40, ?string $party = null): array
+    public static function options(string $dir, string $q, ?int $exceptTx, int $limit = 40, string $party = ''): array
     {
         $ex = $exceptTx ?? 0;
         $party = mb_substr(trim((string) $party), 0, 255);   // Pihak terpilih di formulir: hanya lampiran milik pihak itu yang ditawarkan
         $q = mb_substr(trim($q), 0, 80);
+        // Pihak terpilih di formulir → hanya tagihan milik pihak itu (nama customer/supplier sama; kolasi tidak peka huruf besar/kecil);
+        // Proyeksi tidak punya pihak, jadi dicocokkan lewat uraiannya. Referensi yang sedang tertaut ke transaksi ini tetap ikut tampil.
+        $party = PartyService::clean($party);
+        $names = $party !== '' ? PartyService::aliases($party) : [];   // Pihak + nama pemilik rekeningnya dianggap satu
+        $nameIn = implode(',', array_fill(0, count($names), '?'));
         $like = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q) . '%';
         $out = [];
         $own = $ex > 0 ? array_filter(self::linksOf($ex), static fn($l) => !$l['legacy']) : [];
@@ -456,15 +457,15 @@ final class TxLinkService
         };
 
         if ($dir === 'in') {
-            $w = 'i.paid_known = 1 AND (i.amount - i.paid + COALESCE((SELECT SUM(p.amount) FROM invoice_payments p JOIN transactions t ON t.id = p.transaction_id WHERE p.invoice_id = i.id AND p.transaction_id = ? AND t.voided_at IS NULL), 0) > 0.004 OR i.id IN (' . self::in($ownIds('invoice')) . '))';
+            $w = 'i.paid_known = 1 AND (i.amount - i.paid + COALESCE((SELECT SUM(p.amount) FROM invoice_payments p JOIN transactions t ON t.id = p.transaction_id WHERE p.invoice_id = i.id AND p.transaction_id = ? AND t.voided_at IS NULL), 0) > 499.99 OR i.id IN (' . self::in($ownIds('invoice')) . '))';
             $p = [$ex, ...$ownIds('invoice')];
             if ($party !== '') {
-                $w .= ' AND (LOWER(TRIM(i.customer)) = LOWER(?) OR i.id IN (' . self::in($ownIds('invoice')) . '))';
-                array_push($p, $party, ...$ownIds('invoice'));
+                $w .= " AND (TRIM(i.customer) IN ($nameIn) OR i.id IN (" . self::in($ownIds('invoice')) . '))';
+                array_push($p, ...$names, ...$ownIds('invoice'));
             }
             if ($q !== '') {
-                $w .= ' AND (i.invoice_no LIKE ? OR i.customer LIKE ? OR i.description LIKE ? OR i.project_name LIKE ?)';
-                array_push($p, $like, $like, $like, $like);
+                $w .= ' AND (i.invoice_no LIKE ? OR i.proforma_no LIKE ? OR i.customer LIKE ? OR i.description LIKE ? OR i.project_name LIKE ?)';
+                array_push($p, $like, $like, $like, $like, $like);
             }
             foreach (Db::all("SELECT i.id FROM invoices i WHERE $w ORDER BY (i.due_date IS NULL), i.due_date, i.id LIMIT $limit", $p) as $r) {
                 if ($s = self::source('invoice', (int) $r['id'], $ex)) {
@@ -472,11 +473,11 @@ final class TxLinkService
                 }
             }
         } else {
-            $w = 'd.voided_at IS NULL AND (d.amount - COALESCE((SELECT SUM(p.amount) FROM debt_payments p LEFT JOIN transactions t ON t.id = p.transaction_id WHERE p.debt_id = d.id AND (p.transaction_id IS NULL OR (t.voided_at IS NULL AND p.transaction_id <> ?))), 0) > 0.004 OR d.id IN (' . self::in($ownIds('debt')) . '))';
+            $w = 'd.voided_at IS NULL AND (d.amount - COALESCE((SELECT SUM(p.amount) FROM debt_payments p LEFT JOIN transactions t ON t.id = p.transaction_id WHERE p.debt_id = d.id AND (p.transaction_id IS NULL OR (t.voided_at IS NULL AND p.transaction_id <> ?))), 0) > 499.99 OR d.id IN (' . self::in($ownIds('debt')) . '))';
             $p = [$ex, ...$ownIds('debt')];
             if ($party !== '') {
-                $w .= ' AND (LOWER(TRIM(d.supplier)) = LOWER(?) OR d.id IN (' . self::in($ownIds('debt')) . '))';
-                array_push($p, $party, ...$ownIds('debt'));
+                $w .= " AND (TRIM(d.supplier) IN ($nameIn) OR d.id IN (" . self::in($ownIds('debt')) . '))';
+                array_push($p, ...$names, ...$ownIds('debt'));
             }
             if ($q !== '') {
                 $w .= ' AND (d.ref_no LIKE ? OR d.supplier LIKE ? OR d.description LIKE ?)';
@@ -491,8 +492,9 @@ final class TxLinkService
         $w = 'f.direction = ? AND f.is_active = 1 AND f.id NOT IN (SELECT forecast_item_id FROM debts WHERE forecast_item_id IS NOT NULL) AND f.id NOT IN (SELECT forecast_item_id FROM invoices WHERE forecast_item_id IS NOT NULL)';
         $p = [$dir];
         if ($party !== '') {
-            $w .= ' AND (f.description LIKE ? OR f.id IN (' . self::in($ownIds('forecast')) . '))';
-            array_push($p, '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $party) . '%', ...$ownIds('forecast'));
+            $w .= ' AND (' . str_repeat('f.description LIKE ? OR ', count($names)) . 'f.id IN (' . self::in($ownIds('forecast')) . '))';
+            foreach ($names as $nm) { $p[] = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $nm) . '%'; }
+            array_push($p, ...$ownIds('forecast'));
         }
         if ($q !== '') {
             $w .= ' AND f.description LIKE ?';

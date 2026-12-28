@@ -8,17 +8,22 @@ use App\Core\Db;
 use App\Core\Page;
 use App\Core\Response;
 use App\Models\Lookup;
+use App\Services\Audit;
+use App\Services\DebtService;
 use App\Services\Filters;
 use App\Services\LedgerService;
 use App\Services\LinkError;
 use App\Services\LinkService;
+use App\Services\MirrorService;
+use App\Services\PartyService;
 use App\Services\TxLinkService;
+use App\Services\Version;
 use App\Services\TransactionService;
 use RuntimeException;
 
 final class TransactionController extends Controller
 {
-    private const PER_PAGE = 50;
+    private const PER_PAGE = 25;
 
     private function isAdmin(): bool
     {
@@ -42,7 +47,7 @@ final class TransactionController extends Controller
         if (!empty($f['flagged'])) {
             $base['flagged'] = '1';
         }
-        unset($base['tutup'], $base['tutup_from'], $base['tutup_to']);   // status "Tutup bulan" dibawa cookie, bukan query tautan
+        unset($base['tutup'], $base['tutupLock'], $base['tutup_from'], $base['tutup_to']);   // status "Tutup bulan" disimpan di server (app_settings), bukan query tautan
         $data = [
             'res' => $res, 'f' => $f, 'sort' => $sort, 'page' => $page, 'pages' => $pages, 'perPage' => self::PER_PAGE,
             'base' => $base, 'isAdmin' => $this->isAdmin(), 'includeVoid' => $includeVoid,
@@ -55,8 +60,8 @@ final class TransactionController extends Controller
             $this->releaseSession();
             return Response::html(\App\Core\View::partial('transactions/_results', $data));
         }
-        $actions = $this->isAdmin() ? '<a class="btn btn-orange" href="' . e(url('/transactions/new')) . '"><svg class="i i-sm"><use href="#i-plus"/></svg>Tambah transaksi</a>' : '';
-        Page::set(['title' => 'Transaksi', 'subtitle' => 'Buku kas semua rekening — cari, filter, dan telusuri', 'actions' => $actions, 'scripts' => ['transactions.js', 'tutup.js'], 'bodyClass' => 'tx-fit']);
+        $actions = $this->can('transactions.create') ? '<a class="btn btn-orange" href="' . e(url('/transactions/new')) . '"><svg class="i i-sm"><use href="#i-plus"/></svg>Tambah transaksi</a>' : '';
+        Page::set(['title' => 'Transaksi', 'subtitle' => 'Buku kas semua rekening — cari, filter, dan telusuri', 'actions' => $actions, 'scripts' => ['transactions.js'], 'bodyClass' => 'tx-fit']);
         return $this->view('transactions/index', $data);
     }
 
@@ -79,15 +84,17 @@ final class TransactionController extends Controller
             }
         }
         $actions = $nav . '<a class="btn btn-light" href="' . e(url('/transactions')) . '">Kembali</a>';
-        if ($this->isAdmin()) {
-            $actions .= '<a class="btn btn-orange" href="' . e(url('/transactions/new')) . '"><svg class="i i-sm"><use href="#i-plus"/></svg> Tambah transaksi</a>';
+        if ($this->can('transactions.create')) {
+            $actions .= '<a class="btn btn-light" href="' . e(url('/transactions/new')) . '"><svg class="i i-sm"><use href="#i-plus"/></svg>Tambah transaksi</a>';
         }
-        if ($this->isAdmin() && $t['voided_at'] === null && empty($t['mirror_of'])) {
+        if ($this->can('transactions.edit') && $t['voided_at'] === null && empty($t['mirror_of'])) {
             $actions .= '<a class="btn btn-orange" href="' . e(url('/transactions/' . $t['id'] . '/edit')) . '"><svg class="i i-sm"><use href="#i-edit"/></svg>Ubah</a>';
         }
+        $mirrorSrc = !empty($t['mirror_of']) ? MirrorService::sourceOf((int) $t['mirror_of']) : null;   // bila ini mutasi lawan otomatis: transaksi asalnya
+        $mirrorOut = empty($t['mirror_of']) ? MirrorService::mirrorOf((int) $t['id']) : null;          // bila ini transaksi asal: mutasi lawannya
         Page::set(['title' => 'Detail transaksi', 'subtitle' => ($t['voucher_code'] ?: 'Tanpa kode bukti') . ' · ' . fmt_date($t['tx_date']), 'actions' => $actions, 'scripts' => ['tx-nav.js']]);
         // keterhubungan: sumber yang dibayar/diterima/direalisasikan lewat transaksi ini (satu sumber per baris uraian) + rujukan historis
-        $related = ['links' => [], 'legacy' => Db::all('SELECT id, kind, customer, invoice_no, paid, pay_ref FROM invoices WHERE pay_tx_id = ? ORDER BY id', [(int) $t['id']])];
+        $related = ['links' => [], 'legacy' => Db::all('SELECT id, kind, customer, COALESCE(NULLIF(invoice_no, \'\'), proforma_no) AS invoice_no, paid, pay_ref FROM invoices WHERE pay_tx_id = ? ORDER BY id', [(int) $t['id']])];
         foreach (TxLinkService::linksOf((int) $t['id']) as $link) {
             if (!$link['legacy']) {
                 $related['links'][] = (TxLinkService::label($link['type'], $link['id'], (int) $t['id']) ?? []) + ['type' => $link['type'], 'sid' => $link['id'], 'link_amount' => $link['amount']];
@@ -102,9 +109,11 @@ final class TransactionController extends Controller
                 }
             }
         }
-        $mirrorSrc = !empty($t['mirror_of']) ? \App\Services\MirrorService::sourceOf((int) $t['mirror_of']) : null;   // bila ini mutasi lawan otomatis: mutasi asalnya
-        $mirrorOut = empty($t['mirror_of']) ? \App\Services\MirrorService::mirrorOf((int) $t['id']) : null;          // bila ini mutasi asal: mutasi lawannya
-        return $this->view('transactions/show', ['t' => $t, 'lines' => TransactionService::lines($t), 'itemRows' => TransactionService::itemRows((int) $t['id']), 'hist' => $hist, 'isAdmin' => $this->isAdmin(), 'related' => $related, 'fcDecision' => $fcDecision,
+        $cpHolder = '';
+        if ($this->isAdmin() && trim((string) ($t['counterparty_detail'] ?? '')) !== '') {
+            $cpHolder = (string) Db::val('SELECT account_holder FROM counterparty_accounts WHERE label = ?', [$t['counterparty_detail']]);
+        }
+        return $this->view('transactions/show', ['cpHolder' => $cpHolder, 't' => $t,'lines' => TransactionService::lines($t), 'itemRows' => TransactionService::itemRows((int) $t['id']), 'hist' => $hist, 'isAdmin' => $this->isAdmin(), 'canDelete' => $this->can('transactions.delete'), 'related' => $related, 'fcDecision' => $fcDecision,
             'mirrorSrc' => $mirrorSrc, 'mirrorOut' => $mirrorOut]);
     }
 
@@ -136,7 +145,7 @@ final class TransactionController extends Controller
         // dari tombol "Bayar Hutang" / "Terima Pembayaran" / "Realisasikan": isi referensi & data yang relevan (tetap dapat diubah)
         if ($ref = TxLinkService::parseRef($this->req->str('ref'))) {
             $s = TxLinkService::source($ref[0], $ref[1]);
-            if (!$s || $s['block'] || bccomp($s['remaining'], '0.004', 3) <= 0) {
+            if (!$s || $s['block'] || bccomp($s['remaining'], \App\Services\ForecastService::OPEN_MIN, 2) <= 0) {
                 $this->flash('warn', $s['block'] ?? ($s ? 'Sumber ini sudah lunas / terealisasi penuh; tidak ada sisa untuk dicatat.' : 'Referensi tidak ditemukan.'));
             } else {
                 $t['direction'] = $s['direction'];
@@ -178,7 +187,7 @@ final class TransactionController extends Controller
     {
         $t = $this->load((int) $id);
         if (!empty($t['mirror_of'])) {
-            $this->flash('error', \App\Services\MirrorService::ownedMessage((int) $t['mirror_of']));
+            $this->flash('error', MirrorService::ownedMessage((int) $t['mirror_of']));
             return $this->redirect('/transactions/' . (int) $id);
         }
         if ($t['voided_at'] !== null) {
@@ -189,6 +198,9 @@ final class TransactionController extends Controller
         $t['direction'] = bccomp((string) $t['debit'], '0', 2) !== 0 ? 'in' : 'out';
         $t['amount'] = $t['direction'] === 'in' ? $t['debit'] : $t['credit'];
         $t['lines'] = TransactionService::lines($t);
+        if (trim((string) ($t['note'] ?? '')) !== '' && $t['lines'] && !array_filter($t['lines'], static fn($l) => ($l['note'] ?? null) !== null)) {
+            $t['lines'][0]['note'] = mb_substr(trim((string) $t['note']), 0, 500);   // catatan lama tingkat transaksi → catatan uraian pertama
+        }
         $links = TxLinkService::linksOf((int) $id);
         if ($links && $links[0]['legacy']) {
             $t['legacy_link'] = (int) $links[0]['id'];
@@ -247,17 +259,45 @@ final class TransactionController extends Controller
         return $this->redirect('/transactions/' . (int) $id);
     }
 
-    /** Usulan Kode bukti berikutnya (rekening + tanggal + arah), melanjutkan nomor yang sudah ada. */
+    /** Pratinjau kode bukti otomatis untuk formulir (JSON): ?account=&date=&dir=in|out. Nomor final ditetapkan saat menyimpan. */
     public function voucherNext(): Response
     {
-        $acc = $this->req->int('account');
-        $date = \App\Services\Filters::date($this->req->str('date'));
-        $dir = $this->req->str('dir');
         $this->releaseSession();
-        if ($acc <= 0 || $date === null || !in_array($dir, ['in', 'out'], true)) {
-            return $this->ok(['code' => '']);
+        $accId = $this->req->int('account');
+        $acc = Db::one('SELECT voucher_prefix_in, voucher_prefix_out FROM accounts WHERE id = ? AND is_active = 1', [$accId]);
+        $date = Filters::date($this->req->str('date')) ?? date('Y-m-d');
+        $dir = $this->req->str('dir') === 'in' ? 'in' : 'out';
+        if (!$acc) {
+            return $this->json(['ok' => true, 'code' => null]);
         }
-        return $this->ok(['code' => \App\Services\VoucherNoService::peek($acc, $date, $dir)]);
+        return $this->json(['ok' => true, 'code' => \App\Services\VoucherCode::preview('transactions', \App\Services\VoucherCode::prefixFor($acc, $dir), $date, $accId)]);
+    }
+
+    /**
+     * Aktif/nonaktifkan "Tutup bulan" untuk SEMUA akun kecuali Super Admin (hanya Super Admin yang mengubahnya; JSON), seperti Mutasi Bank di Cashflow MRB:
+     * Super Admin menentukan dulu Dari s.d. Sampai di filter, lalu mencentang -> rentang itu disimpan ('YYYY-MM-DD..YYYY-MM-DD') dan dikunci untuk
+     * Viewer & Accounting di daftar Transaksi & ekspor, sampai centang dihilangkan.
+     */
+    public function tutupBulan(): Response
+    {
+        $on = $this->req->str('on') === '1';
+        if ($on) {
+            $range = Filters::tutupSusun($this->req->str('from'), $this->req->str('to'));
+            if ($range === null) {
+                return $this->fail('Isi dulu tanggal Dari dan Sampai di filter, lalu centang Tutup bulan.');
+            }
+            if ($range !== (string) \App\Models\Setting::get(Filters::TUTUP_KEY, '0')) {
+                \App\Models\Setting::set(Filters::TUTUP_KEY, $range);
+                [$a, $b] = explode('..', $range);
+                Audit::log('tutup_bulan_on', 'setting', Filters::TUTUP_KEY, 'Tutup bulan diaktifkan: ' . $a . ' s.d. ' . $b . ' (berlaku untuk semua akun kecuali Super Admin)');
+            }
+            return $this->json(['ok' => true, 'on' => true, 'range' => $range]);
+        }
+        if (Filters::tutupAktif()) {
+            \App\Models\Setting::set(Filters::TUTUP_KEY, '0');
+            Audit::log('tutup_bulan_off', 'setting', Filters::TUTUP_KEY, 'Tutup bulan dinonaktifkan');
+        }
+        return $this->json(['ok' => true, 'on' => false]);
     }
 
     /** Daftar pilihan No. Invoice/PO menurut jenis transaksi (JSON; hanya Super Admin). */
@@ -267,10 +307,99 @@ final class TransactionController extends Controller
         $tx = $this->req->int('tx') ?: null;
         $this->releaseSession();
         try {
-            return $this->json(['ok' => true, 'dir' => $dir, 'items' => TxLinkService::options($dir, $this->req->str('q'), $tx, 40, $this->req->str('party'))]);
+            $party = PartyService::clean($this->req->str('party'));
+            return $this->json(['ok' => true, 'dir' => $dir, 'party' => $party, 'items' => TxLinkService::options($dir, $this->req->str('q'), $tx, 40, $party)]);
         } catch (\Throwable $e) {
             app_log('refs gagal: ' . $e->getMessage());
             return $this->fail('Daftar referensi gagal dimuat.', 500);
+        }
+    }
+
+    /**
+     * Tambah cepat No. Invoice/PO dari sebuah baris uraian (JSON, hanya Super Admin): Mutasi Keluar → Hutang (jenis Usaha),
+     * Mutasi Masuk → Piutang Proyek. Isian: dir, ref_no, party (supplier/customer; dibuat di master bila belum ada), amount,
+     * due_date (wajib untuk Piutang), description. Dokumen yang sama (nomor + pihak) tidak dibuat ganda — yang sudah ada dikembalikan.
+     * Hasil: item pilihan yang sama bentuknya dengan daftar /api/refs, siap dipilih di kotak No. Invoice/PO.
+     */
+    public function createRef(): Response
+    {
+        $dir = $this->req->str('dir') === 'in' ? 'in' : 'out';
+        $no = mb_substr(trim((string) preg_replace('/\s+/', ' ', $this->req->str('ref_no'))), 0, 80);
+        $partyRaw = trim((string) preg_replace('/\s+/', ' ', $this->req->str('party')));
+        $party = PartyService::clean($partyRaw);
+        $desc = mb_substr(trim($this->req->str('description')), 0, 255);
+        $amount = parse_amount($this->req->str('amount'));
+        $dueRaw = $this->req->str('due_date');
+        $due = $dueRaw === '' ? null : Filters::date($dueRaw);
+        $who = $dir === 'out' ? 'Supplier' : 'Customer';
+        if ($no === '') {
+            return $this->fail('No. invoice / PO wajib diisi.');
+        }
+        if ($party === '' || mb_strlen($partyRaw) > ($dir === 'out' ? 160 : 255)) {
+            return $this->fail($who . ' wajib diisi (pilih dari daftar atau ketik nama baru).');
+        }
+        if ($amount === null || bccomp($amount, '0', 2) <= 0) {
+            return $this->fail('Nominal harus berupa angka lebih dari nol.');
+        }
+        if ($dueRaw !== '' && $due === null) {
+            return $this->fail('Tgl. jatuh tempo tidak valid.');
+        }
+        if ($dir === 'in' && $due === null) {
+            return $this->fail('Tgl. jatuh tempo wajib diisi untuk Piutang (agar masuk Proyeksi).');
+        }
+        try {
+            if ($dir === 'out') {
+                $ex = Db::val("SELECT id FROM debts WHERE voided_at IS NULL AND LOWER(TRIM(ref_no)) = LOWER(?) AND LOWER(TRIM(supplier)) = LOWER(?) ORDER BY id LIMIT 1", [$no, $party]);
+                if ($ex) {
+                    return $this->ok(['created' => false, 'item' => TxLinkService::label('debt', (int) $ex)]);
+                }
+                $sup = Db::one('SELECT id, name, is_active FROM suppliers WHERE LOWER(name) = LOWER(?)', [$party]);
+                if ($sup && !(int) $sup['is_active']) {
+                    return $this->fail('Supplier “' . $sup['name'] . '” sudah ada tetapi nonaktif. Aktifkan di Master Data → Supplier.');
+                }
+                $sid = $sup ? (int) $sup['id'] : 0;
+                if ($sid === 0) {
+                    $sid = (int) Db::tx(static function () use ($party) {
+                        $id = (int) Db::insert('suppliers', ['name' => $party]);
+                        Audit::log('supplier_create', 'supplier', (string) $id, "Tambah supplier $party (dari formulir Transaksi)", null, ['name' => $party]);
+                        Version::bump('master');
+                        return $id;
+                    });
+                }
+                [$d, $e] = DebtService::validate(['category' => 'usaha', 'supplier_id' => $sid, 'ref_no' => $no, 'description' => $desc,
+                    'amount' => $amount, 'due_date' => $due ?? '']);
+                if ($e) {
+                    return $this->fail((string) reset($e));
+                }
+                $d['paid'] = '0.00';
+                $res = DebtService::create($d, (int) $this->user()['id']);
+                LinkService::autoLink();
+                LinkService::ensureForecastForDebt((int) $res['id']);
+                return $this->ok(['created' => true, 'item' => TxLinkService::label('debt', (int) $res['id'])]);
+            }
+            $ex = Db::val("SELECT id FROM invoices WHERE kind = 'proyek' AND (LOWER(TRIM(invoice_no)) = LOWER(?) OR LOWER(TRIM(proforma_no)) = LOWER(?)) AND LOWER(TRIM(customer)) = LOWER(?) ORDER BY id LIMIT 1", [$no, $no, $party]);
+            if ($ex) {
+                return $this->ok(['created' => false, 'item' => TxLinkService::label('invoice', (int) $ex)]);
+            }
+            $cust = PartyService::canonical($party);
+            if ($cust === null) {
+                PartyService::ensure($party);   // customer baru masuk master (Master Data → Customer)
+                $cust = PartyService::canonical($party) ?? $party;
+            }
+            $newId = (int) Db::tx(function () use ($cust, $no, $desc, $due, $amount) {
+                $d = ['kind' => 'proyek', 'customer' => mb_substr($cust, 0, 160), 'invoice_no' => $no, 'description' => $desc !== '' ? $desc : null,
+                    'due_date' => $due, 'amount' => $amount, 'paid' => '0.00', 'paid_known' => 1];
+                $id = (int) Db::insert('invoices', $d + ['created_by' => $this->user()['id']]);
+                Audit::log('invoice_create', 'invoice', (string) $id, 'Tambah invoice ' . $no . ' ' . $cust . ' (dari formulir Transaksi)', null, $d);
+                Version::bump('invoices');
+                return $id;
+            });
+            LinkService::autoLink();
+            LinkService::ensureForecastForInvoice($newId);
+            return $this->ok(['created' => true, 'item' => TxLinkService::label('invoice', $newId)]);
+        } catch (\Throwable $e) {
+            app_log('createRef gagal: ' . $e->getMessage());
+            return $this->fail('Gagal menambahkan. Tidak ada data yang berubah.', 500);
         }
     }
 
@@ -284,10 +413,12 @@ final class TransactionController extends Controller
             $cats = is_array($t['line_cat'] ?? null) ? array_values($t['line_cat']) : [];
             $projs = is_array($t['line_proj'] ?? null) ? array_values($t['line_proj']) : [];
             $refs = is_array($t['line_ref'] ?? null) ? array_values($t['line_ref']) : null;
+            $notes = is_array($t['line_note'] ?? null) ? array_values($t['line_note']) : [];
             foreach (array_values($t['line_desc']) as $i => $ds) {
                 $rows[] = ['description' => is_scalar($ds) ? (string) $ds : '', 'amount' => is_scalar($amts[$i] ?? null) ? (string) $amts[$i] : '',
                     'category_id' => is_scalar($cats[$i] ?? null) ? (string) $cats[$i] : '', 'project_id' => is_scalar($projs[$i] ?? null) ? (string) $projs[$i] : '',
-                    'source_ref' => $refs !== null ? (is_scalar($refs[$i] ?? null) ? trim((string) $refs[$i]) : '') : trim((string) ($t['source_ref'] ?? ''))];
+                    'source_ref' => $refs !== null ? (is_scalar($refs[$i] ?? null) ? trim((string) $refs[$i]) : '') : trim((string) ($t['source_ref'] ?? '')),
+                    'note' => is_scalar($notes[$i] ?? null) ? (string) $notes[$i] : ''];
             }
         } elseif (!empty($t['lines'])) {
             foreach ($t['lines'] as $l) {
@@ -296,12 +427,12 @@ final class TransactionController extends Controller
                     continue;
                 }
                 $rows[] = ['description' => $l['description'], 'amount' => money($l['amount'], false), 'category_id' => $l['category_id'] ?? '', 'project_id' => $l['project_id'] ?? '',
-                    'source_ref' => (string) ($l['source_ref'] ?? '')];
+                    'source_ref' => (string) ($l['source_ref'] ?? ''), 'note' => (string) ($l['note'] ?? '')];
             }
         } elseif (($t['description'] ?? '') !== '' || ($t['amount'] ?? '') !== '') {
             $rows[] = ['description' => (string) ($t['description'] ?? ''), 'amount' => (string) ($t['amount'] ?? ''),
                 'category_id' => $t['category_id'] ?? '', 'project_id' => $t['project_id'] ?? '',
-                'source_ref' => trim((string) ($t['source_ref'] ?? ''))];
+                'source_ref' => trim((string) ($t['source_ref'] ?? '')), 'note' => ''];
         }
         // info tiap referensi terpilih (nilai awal kotak No. Invoice/PO di tiap baris)
         $refInfos = [];
@@ -314,9 +445,10 @@ final class TransactionController extends Controller
         $resp = $this->view('transactions/form', [
             't' => $t, 'errors' => $errors, 'id' => $id, 'warn' => $warn, 'lineRows' => $rows,
             'accounts' => Lookup::accounts(), 'categories' => Lookup::categories(), 'projects' => Lookup::projects(),
-            'counterpartyAccounts' => Lookup::counterpartyAccounts(), 'mirrorMap' => \App\Services\MirrorService::partyMap(),
+            'counterpartyAccounts' => Lookup::counterpartyAccounts(), 'mirrorMaps' => MirrorService::hintMaps(),
             'parties' => \App\Services\PartyService::options((string) ($t['counterparty'] ?? '')),
             'refInfos' => $refInfos,
+            'suppliers' => Db::all('SELECT name FROM suppliers WHERE is_active = 1 ORDER BY name'),
             'idem' => bin2hex(random_bytes(16)),
         ]);
         $resp->status = $status;

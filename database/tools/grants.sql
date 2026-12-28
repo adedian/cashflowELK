@@ -32,4 +32,6 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON cashflow_elk.parties TO 'cashflow_elk_ap
 -- Revisi 11: kategori & proyek per baris uraian
 GRANT SELECT, INSERT, UPDATE, DELETE ON cashflow_elk.transaction_items TO 'cashflow_elk_app'@'127.0.0.1';
 GRANT LOCK TABLES ON cashflow_elk.* TO 'cashflow_elk_app'@'127.0.0.1';
+-- Hak akses per pengguna (peran Accounting)
+GRANT SELECT, INSERT, UPDATE, DELETE ON cashflow_elk.user_permissions TO 'cashflow_elk_app'@'127.0.0.1';
 FLUSH PRIVILEGES;

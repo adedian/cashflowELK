@@ -20,6 +20,11 @@ final class ForecastService
 {
     private const EPS = '0.004';
 
+    /** Nominal di bawah ini (mis. sisa 0,86 akibat pembulatan) dihilangkan dari Proyeksi: tidak tampil dan tidak dihitung. */
+    public const MIN_AMOUNT = '500.00';
+    /** Piutang / Hutang: sisa terbuka hanya bila LEBIH dari ini (= minimal MIN_AMOUNT); di bawahnya dianggap lunas. */
+    public const OPEN_MIN = '499.99';
+
     public const STATUS_LABEL = [
         'belum' => 'Belum terealisasi',
         'sebagian' => 'Realisasi Sebagian',
@@ -58,6 +63,58 @@ final class ForecastService
             return 'terealisasi';
         }
         return bccomp($realized, '0', 2) > 0 ? 'sebagian' : 'belum';
+    }
+
+    /**
+     * Item yang sudah selesai (lunas / diterima / terealisasi penuh / sisa diakhiri) dan nilainya 0 di saldo proyeksi:
+     * otomatis disembunyikan dari daftar Proyeksi (riwayat tetap dapat ditampilkan). Item nonaktif atau yang masih bernilai tidak disembunyikan.
+     * @param array $it baris dari TxLinkService::forecastItems() (memuat eff, status, paid_at)
+     */
+    public static function isDone(array $it): bool
+    {
+        if (!empty($it['tiny'])) {
+            return true;   // sisa di bawah MIN_AMOUNT: dihilangkan dari Proyeksi (riwayat tetap dapat ditampilkan)
+        }
+        if (bccomp((string) $it['eff'], '0', 2) !== 0) {
+            return false;
+        }
+        return ($it['status'] ?? null) === 'diakhiri'
+            || (int) $it['is_active'] === 1 && ($it['paid_at'] !== null || ($it['status'] ?? null) === 'terealisasi');
+    }
+
+    /** Nominal sisa yang terlalu kecil untuk diproyeksikan (> 0 tetapi < MIN_AMOUNT). */
+    /** Sisa pembulatan (> 0 tetapi < MIN_AMOUNT) ditampilkan dan dijumlahkan sebagai nol; nilai lain apa adanya. */
+    public static function dropTiny(string $amount): string
+    {
+        return self::isTiny($amount) ? '0.00' : $amount;
+    }
+
+    public static function isTiny(string $amount): bool
+    {
+        return bccomp($amount, '0', 2) > 0 && bccomp($amount, self::MIN_AMOUNT, 2) < 0;
+    }
+
+    /** Apakah baris ikut dihitung di saldo/total Proyeksi: aktif dan tidak dicentang "tidak ikut dihitung". */
+    public static function counts(array $it): bool
+    {
+        return (int) $it['is_active'] === 1 && (int) ($it['calc_off'] ?? 0) === 0;
+    }
+
+    /**
+     * Apakah item masuk rentang tanggal (tanggal kosong = tanpa batas di sisi itu). Memakai perkiraan tanggal; item tanpa
+     * perkiraan tanggal ikut bila bulan proyeksinya beririsan dengan rentang. Dipakai filter Periode, Tutup bulan, dan cetak.
+     */
+    public static function inPeriod(array $it, string $from, string $to): bool
+    {
+        if ($from === '' && $to === '') {
+            return true;
+        }
+        if (!empty($it['expected_date'])) {
+            return !(($from !== '' && $it['expected_date'] < $from) || ($to !== '' && $it['expected_date'] > $to));
+        }
+        $ms = $it['period_month'] . '-01';
+        $me = date('Y-m-t', strtotime($ms));
+        return !(($to !== '' && $ms > $to) || ($from !== '' && $me < $from));
     }
 
     private static function actor(): ?int

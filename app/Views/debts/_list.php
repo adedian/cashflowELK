@@ -55,7 +55,7 @@ $stPill = static function (array $r) use ($loan): string {
           <td data-label="Lama pinjaman" class="nowrap"><?php if ($r['loan_days'] !== null): ?><b><?= (int) $r['loan_days'] ?> hari</b><?php elseif ($r['debt_date']): ?><span class="muted">Tgl. pelunasan tidak diketahui</span><?php else: ?><span class="muted">Tgl. setoran belum diisi</span><?php endif; ?>
             <?php if ($r['debt_date']): ?><div class="sub">sejak <?= e(fmt_date($r['debt_date'])) ?><?= $r['status'] === 'lunas' && $r['last_pay'] ? ' · lunas ' . e(fmt_date($r['last_pay'])) : '' ?></div><?php endif; ?></td>
           <?php else: ?>
-          <td data-label="Jatuh tempo" class="nowrap"><?= $r['due_date'] ? e(fmt_date($r['due_date'])) : '<span class="muted">Belum ditentukan</span>' ?><?php if ($r['due'] && $r['due']['status'] !== 'late'): ?><div class="sub"><?= e($r['due']['rel']) ?></div><?php elseif ($r['due']): ?><div class="sub neg"><?= e($r['due']['rel']) ?></div><?php endif; ?></td>
+          <td data-label="Jatuh tempo" class="nowrap"><?= $r['category'] !== 'usaha' ? '<span class="muted">—</span>' : ($r['due_date'] ? e(fmt_date($r['due_date'])) : '<span class="muted">Belum ditentukan</span>') ?><?php if ($r['due'] && $r['due']['status'] !== 'late'): ?><div class="sub"><?= e($r['due']['rel']) ?></div><?php elseif ($r['due']): ?><div class="sub neg"><?= e($r['due']['rel']) ?></div><?php endif; ?></td>
           <?php endif; ?>
           <td data-label="<?= $loan ? 'Direksi' : 'Supplier' ?>" class="desc"><a href="<?= e($href) ?>" style="color:inherit;font-weight:600"><?= e($r['supplier']) ?></a>
             <div class="sub"><?= e($r['description'] ?? '') ?><?= $r['ref_no'] ? ' · ' . e($r['ref_no']) : '' ?><span class="d-acc"><?= $r['source_account'] ? ' · ' . e($r['source_account']) : '' ?></span></div></td>
@@ -65,7 +65,7 @@ $stPill = static function (array $r) use ($loan): string {
           <td data-label="Sisa" class="r num <?= bccomp($r['remaining'], '0', 2) > 0 ? 'neg' : '' ?>"><?= e(money($r['remaining'], false)) ?></td>
           <td data-label="Status" class="nowrap"><?= $r['voided_at'] !== null ? '<span class="pill pill-gray">Dibatalkan</span>' : $stPill($r) ?></td>
           <td data-label="Terhubung" class="c-link"><?= bank_pills($proofs[(int) $r['id']] ?? null, $href, 'Mutasi Keluar') ?></td>
-          <td class="nowrap no-print c-act"><?php if ($isAdmin && $r['voided_at'] === null && bccomp($r['remaining'], '0', 2) > 0): ?><a class="btn btn-sm" href="<?= e(url('/transactions/new?ref=debt:' . (int) $r['id'])) ?>" title="Catat pembayaran lewat menu Transaksi (Mutasi Keluar)">Bayar</a> <?php endif; ?><a class="btn btn-ghost btn-sm" href="<?= e($href) ?>">Detail</a></td>
+          <td class="nowrap no-print c-act"><?php if (!empty($canPay) && $r['voided_at'] === null && bccomp($r['remaining'], '0', 2) > 0): ?><a class="btn btn-sm" href="<?= e(url('/transactions/new?ref=debt:' . (int) $r['id'])) ?>" title="Catat pembayaran lewat menu Transaksi (Mutasi Keluar)">Bayar</a> <?php endif; ?><a class="btn btn-ghost btn-sm" href="<?= e($href) ?>">Detail</a></td>
         </tr>
       <?php endforeach; ?>
         </tbody>

@@ -38,7 +38,7 @@ final class ForecastController extends Controller
             return Response::html(\App\Core\View::partial('forecast/_list', $data));
         }
         $actions = export_button('proyeksi', $this->history() ? ['riwayat' => '1'] : [], 'btn btn-light') . ($this->isAdmin() ? '<a class="btn btn-orange" href="' . e(url('/forecast/new')) . '"><svg class="i i-sm"><use href="#i-plus"/></svg>Tambah item</a>' : '');
-        Page::set(['title' => 'Proyeksi', 'subtitle' => 'Rencana penerimaan & pengeluaran (estimasi, bukan transaksi aktual)', 'actions' => $actions, 'scripts' => ['forecast.js']]);
+        Page::set(['title' => 'Proyeksi', 'subtitle' => 'Rencana penerimaan & pengeluaran (estimasi, bukan transaksi aktual)', 'actions' => $actions, 'scripts' => ['forecast.js'], 'bodyClass' => 'fc-fit']);
         return $this->view('forecast/index', $data);
     }
 
@@ -66,13 +66,22 @@ final class ForecastController extends Controller
         'mandiri' => 'Estimasi Mandiri (tidak tertaut)',
     ];
 
-    /** Saring dari query string. */
+    /** Saring dari query string (semua nilai divalidasi). Tanggal kosong = semua tanggal (proyeksi memang melihat ke depan). */
     public static function filtersFrom(\App\Core\Request $req): array
     {
-        $from = Filters::date($req->str('from')) ?? '';   // dikosongkan = semua tanggal
+        $from = Filters::date($req->str('from')) ?? '';
         $to = Filters::date($req->str('to')) ?? '';
         if ($from !== '' && $to !== '' && $from > $to) {
             [$from, $to] = [$to, $from];
+        }
+        // "Tutup bulan" Proyeksi: pengaturan GLOBAL (app_settings.tutup_proyeksi) yang hanya diubah Super Admin. Bila aktif, semua akun KECUALI
+        // Super Admin dipaksa melihat rentang tanggal yang dipilih Super Admin; Super Admin tidak dibatasi (kotak centangnya tetap tampil).
+        $key = Filters::TUTUP_PROYEKSI_KEY;
+        $tutup = Filters::tutupAktif($key);
+        $lock = Filters::tutupBerlaku($key);
+        [$tFrom, $tTo] = $tutup ? Filters::tutupPeriode($key) : ['', ''];
+        if ($lock) {
+            [$from, $to] = [$tFrom, $tTo];
         }
         $st = $req->str('status');
         $cat = $req->str('kategori');
@@ -84,7 +93,65 @@ final class ForecastController extends Controller
             'kategori' => isset(self::FILTER_CAT[$cat]) ? $cat : '',
             'status' => isset(self::FILTER_STATUS[$st]) ? $st : '',
             'jenis' => in_array($dir, ['in', 'out'], true) ? $dir : '',
+            'tutup' => $tutup, 'tutupLock' => $lock, 'tutup_from' => $tFrom, 'tutup_to' => $tTo,
         ];
+    }
+
+    /** Bagian filter yang masuk ke query string (tanpa status Tutup bulan, yang disimpan di server). */
+    public static function queryOf(array $f): array
+    {
+        return array_filter(array_intersect_key($f, array_flip(['q', 'from', 'to', 'kategori', 'status', 'jenis'])), static fn($v) => $v !== '');
+    }
+
+    /**
+     * Aktif/nonaktifkan "Tutup bulan" Proyeksi untuk SEMUA akun kecuali Super Admin (hanya Super Admin; JSON), seperti Cashflow MRB:
+     * Super Admin menentukan dulu Periode dari s.d. Sampai di filter, lalu mencentang -> rentang itu disimpan ('YYYY-MM-DD..YYYY-MM-DD') dan
+     * dikunci untuk Viewer & Accounting di daftar & cetak Proyeksi, sampai centang dihilangkan.
+     */
+    public function tutupBulan(): Response
+    {
+        $key = Filters::TUTUP_PROYEKSI_KEY;
+        if ($this->req->str('on') === '1') {
+            $range = Filters::tutupSusun($this->req->str('from'), $this->req->str('to'));
+            if ($range === null) {
+                return $this->fail('Isi dulu tanggal Periode dari dan Sampai di filter, lalu centang Tutup bulan.');
+            }
+            if ($range !== (string) \App\Models\Setting::get($key, '0')) {
+                \App\Models\Setting::set($key, $range);
+                [$a, $b] = explode('..', $range);
+                Audit::log('tutup_bulan_on', 'setting', $key, 'Tutup bulan Proyeksi diaktifkan: ' . $a . ' s.d. ' . $b . ' (berlaku untuk semua akun kecuali Super Admin)');
+                Version::bump('forecast');   // layar Viewer/Accounting yang sedang terbuka ikut menyegarkan daftar
+            }
+            return $this->json(['ok' => true, 'on' => true, 'range' => $range]);
+        }
+        if (Filters::tutupAktif($key)) {
+            \App\Models\Setting::set($key, '0');
+            Audit::log('tutup_bulan_off', 'setting', $key, 'Tutup bulan Proyeksi dinonaktifkan');
+            Version::bump('forecast');
+        }
+        return $this->json(['ok' => true, 'on' => false]);
+    }
+
+    /**
+     * Centang "tidak ikut dihitung" pada satu baris Proyeksi (hanya Super Admin; JSON): baris tetap tampil, tetapi nominalnya tidak masuk saldo/total
+     * proyeksi (seperti dimatikan). Tidak mengubah transaksi/piutang/saldo aktual.
+     */
+    public function calc(string $id): Response
+    {
+        $off = $this->req->str('off') === '1' ? 1 : 0;
+        $row = ctype_digit($id) ? Db::one('SELECT id, description, calc_off AS cur FROM forecast_items WHERE id = ?', [(int) $id]) : null;
+        if (!$row) {
+            return $this->fail('Baris tidak ditemukan.', 404);
+        }
+        if ((int) $row['cur'] !== $off) {
+            Db::tx(function () use ($id, $off, $row) {
+                Db::q('UPDATE forecast_items SET calc_off = ? WHERE id = ?', [$off, (int) $id]);
+                Audit::log($off ? 'forecast_calc_off' : 'forecast_calc_on', 'forecast', (string) $id,
+                    ($off ? 'Proyeksi: tidak ikut dihitung — ' : 'Proyeksi: ikut dihitung lagi — ') . mb_substr((string) $row['description'], 0, 120), ['calc_off' => (int) $row['cur']], ['calc_off' => $off]);
+                Version::bump('forecast');
+            });
+        }
+        return $this->json(['ok' => true, 'off' => (bool) $off]);
     }
 
     /** @param array<int,array> $links hasil LinkService::info @param array<int,string> $debtCat id proyeksi => kategori hutang */
@@ -115,17 +182,7 @@ final class ForecastController extends Controller
         if ($f['jenis'] !== '' && $it['direction'] !== $f['jenis']) { return false; }
         if ($f['kategori'] !== '' && $cat !== $f['kategori']) { return false; }
         if ($f['status'] !== '' && $state !== $f['status']) { return false; }
-        if ($f['from'] !== '' || $f['to'] !== '') {
-            if ($it['expected_date']) {
-                // tanggal proyeksi = perkiraan tanggal
-                if (($f['from'] !== '' && $it['expected_date'] < $f['from']) || ($f['to'] !== '' && $it['expected_date'] > $f['to'])) { return false; }
-            } else {
-                // tanpa perkiraan tanggal: ikut bila bulan proyeksinya beririsan dengan rentang
-                $ms = $it['period_month'] . '-01';
-                $me = date('Y-m-t', strtotime($ms));
-                if (($f['to'] !== '' && $ms > $f['to']) || ($f['from'] !== '' && $me < $f['from'])) { return false; }
-            }
-        }
+        if (!ForecastService::inPeriod($it, $f['from'], $f['to'])) { return false; }   // perkiraan tanggal; tanpa tanggal: bulan proyeksi beririsan
         if ($f['q'] !== '') {
             $hay = mb_strtolower($it['description'] . ' ' . ($it['account_hint'] ?? '') . ' ' . ($it['dest_hint'] ?? '') . ' ' . ($lk['label'] ?? '') . ' ' . $it['amount']);
             foreach (preg_split('/\s+/', mb_strtolower($f['q'])) as $w) {
@@ -138,7 +195,7 @@ final class ForecastController extends Controller
     private function build(): array
     {
         $f = self::filtersFrom($this->req);
-        $history = $this->history() || $f['status'] === 'diakhiri';
+        $history = $this->history() || in_array($f['status'], ['diakhiri', 'terealisasi'], true);   // filter status "selesai" otomatis menampilkan riwayat
         $bank = '0.00';
         $asOf = LedgerService::lastTxDate();
         foreach (LedgerService::accounts(null, true) as $a) {
@@ -158,7 +215,7 @@ final class ForecastController extends Controller
             $in = '0.00';
             $out = '0.00';
             foreach ($list as $it) {
-                if (!$it['is_active']) {
+                if (!ForecastService::counts($it)) {   // nonaktif atau dicentang "tidak ikut dihitung"
                     continue;
                 }
                 if ($it['direction'] === 'in') { $in = bcadd($in, (string) $it['eff'], 2); } else { $out = bcadd($out, (string) $it['eff'], 2); }
@@ -167,7 +224,8 @@ final class ForecastController extends Controller
             $bal = bcadd(bcsub($bal, $out, 2), $in, 2);
             $chain[$ym] = ['open' => $open, 'in' => $in, 'out' => $out, 'closing' => $bal];
         }
-        // item yang sisanya diakhiri otomatis hilang dari daftar (nilainya sudah 0 di saldo proyeksi); riwayat tetap dapat ditampilkan
+        // item yang sudah selesai (lunas/diterima/diakhiri) dan bernilai 0 otomatis hilang dari daftar, begitu pula bulan yang seluruh itemnya selesai
+        // (tidak mengubah saldo proyeksi karena nilainya memang 0); riwayat tetap dapat ditampilkan
         $links = LinkService::info(array_map(static fn($i) => (int) $i['id'], $items));
         $debtCat = [];
         if ($links) {
@@ -175,41 +233,59 @@ final class ForecastController extends Controller
                 $debtCat[(int) $d['fid']] = (string) $d['category'];
             }
         }
+        // Periode bawaan (halaman dibuka tanpa from/to) seperti Cashflow MRB: "dari" = tanggal item terawal yang MASIH ada di daftar (belum lunas/diakhiri/di bawah
+        // Rp 500, kecuali riwayat ditampilkan), "sampai" = tanggal item terakhir yang masih ada di daftar. Dihitung ulang tiap muat/refresh, jadi item baru yang lebih awal otomatis menggeser tanggalnya.
+        // Tidak berlaku saat Tutup bulan mengunci rentang, atau bila pengguna sendiri mengisi/mengosongkan tanggal.
+        $auto = !$f['tutupLock'] && !array_key_exists('from', $this->req->query) && !array_key_exists('to', $this->req->query);
+        if ($auto) {
+            $first = null;
+            $last = null;
+            foreach ($items as $it) {
+                if (!$history && ForecastService::isDone($it)) {
+                    continue;
+                }
+                $d = $it['expected_date'] ?: $it['period_month'] . '-01';
+                if ($first === null || $d < $first) { $first = $d; }
+                if ($last === null || $d > $last) { $last = $d; }
+            }
+            if ($first !== null) {
+                $f['from'] = $first;
+                $f['to'] = $last;
+            }
+        }
         $closedCount = 0;
-        $linkedShown = 0;   // item tertaut yang ikut dihitung di "X dari Y item" (tanpa yang disembunyikan)
         $months = [];
         $catSeen = [];
         $shown = 0;
-        $tin = '0.00';
+        $tin = '0.00';   // ringkasan hasil filter: sama aturannya dengan saldo proyeksi (item aktif, sisa efektif)
         $tout = '0.00';
         foreach ($items as $it) {
             $lk = $links[(int) $it['id']] ?? null;
             $cat = self::catKey($it, $links, $debtCat);
             $catSeen[$cat] = true;
-            if (($it['status'] ?? null) === 'diakhiri') {
+            $done = ForecastService::isDone($it);
+            if ($done) {
                 $closedCount++;
                 if (!$history) {
                     continue;
                 }
-            }
-            if ($lk) {
-                $linkedShown++;
             }
             if (!self::matches($it, $f, self::stateKey($it, $lk), $cat, $lk)) {
                 continue;
             }
             $months[$it['period_month']][] = $it;
             $shown++;
-            if ($it['is_active'] && ($it['status'] ?? null) !== 'diakhiri') {   // ringkasan hasil filter: aturan sama dengan saldo proyeksi (item aktif, sisa efektif)
+            if (ForecastService::counts($it)) {
                 if ($it['direction'] === 'in') { $tin = bcadd($tin, (string) $it['eff'], 2); } else { $tout = bcadd($tout, (string) $it['eff'], 2); }
             }
         }
         ksort($months);
         $catOpts = array_intersect_key(self::FILTER_CAT, $catSeen);   // pilihan kategori dinamis: hanya yang ada di data
-        $filtered = $f['q'] !== '' || $f['from'] !== '' || $f['to'] !== '' || $f['kategori'] !== '' || $f['status'] !== '' || $f['jenis'] !== '';
+        // "filtered" = pengguna benar-benar menyaring (periode bawaan otomatis tidak dihitung sebagai filter)
+        $filtered = $f['q'] !== '' || (!$auto && ($f['from'] !== '' || $f['to'] !== '')) || $f['kategori'] !== '' || $f['status'] !== '' || $f['jenis'] !== '';
         return ['months' => $months, 'chain' => $chain, 'startBalance' => $bank, 'asOf' => $asOf, 'isAdmin' => $this->isAdmin(), 'links' => $links,
-            'totalItems' => count($items) - ($history ? 0 : $closedCount), 'closedCount' => $closedCount, 'linkedShown' => $linkedShown, 'history' => $history,
-            'f' => $f, 'filtered' => $filtered, 'shown' => $shown, 'sumIn' => $tin, 'sumOut' => $tout, 'catOpts' => $catOpts];
+            'totalItems' => count($items) - ($history ? 0 : $closedCount), 'closedCount' => $closedCount, 'history' => $history,
+            'f' => $f, 'autoPeriod' => $auto, 'filtered' => $filtered, 'shown' => $shown, 'sumIn' => $tin, 'sumOut' => $tout, 'catOpts' => $catOpts];
     }
 
     private function find(int $id): array
@@ -240,8 +316,8 @@ final class ForecastController extends Controller
         $cand = [];
         if ($this->isAdmin() && !$link) {
             $cand = $item['direction'] === 'out'
-                ? Db::all('SELECT d.id, d.category, d.supplier, d.description, d.due_date, d.amount - COALESCE((SELECT SUM(p.amount) FROM debt_payments p LEFT JOIN transactions t ON t.id = p.transaction_id WHERE p.debt_id = d.id AND (p.transaction_id IS NULL OR t.voided_at IS NULL)), 0) AS remaining FROM debts d WHERE d.voided_at IS NULL AND d.forecast_item_id IS NULL HAVING remaining > 0.004 ORDER BY (d.due_date IS NULL), d.due_date, d.id LIMIT 100')
-                : Db::all('SELECT i.id, i.kind, i.customer, i.invoice_no, i.paid_known, i.amount - i.paid AS remaining FROM invoices i WHERE i.forecast_item_id IS NULL AND (i.paid_known = 0 OR i.amount - i.paid > 0.004) ORDER BY i.customer, i.invoice_date, i.id LIMIT 300');
+                ? Db::all('SELECT d.id, d.category, d.supplier, d.description, d.due_date, d.amount - COALESCE((SELECT SUM(p.amount) FROM debt_payments p LEFT JOIN transactions t ON t.id = p.transaction_id WHERE p.debt_id = d.id AND (p.transaction_id IS NULL OR t.voided_at IS NULL)), 0) AS remaining FROM debts d WHERE d.voided_at IS NULL AND d.forecast_item_id IS NULL HAVING remaining > 499.99 ORDER BY (d.due_date IS NULL), d.due_date, d.id LIMIT 100')
+                : Db::all('SELECT i.id, i.kind, i.customer, COALESCE(NULLIF(i.invoice_no, ""), i.proforma_no) AS invoice_no, i.paid_known, i.amount - i.paid AS remaining FROM invoices i WHERE i.forecast_item_id IS NULL AND (i.paid_known = 0 OR i.amount - i.paid > 499.99) ORDER BY i.customer, i.invoice_date, i.id LIMIT 300');
         }
         $reals = Db::all(
             'SELECT r.*, t.tx_date, t.voucher_code, t.voided_at AS tx_void, a.name AS tx_account, u.full_name AS by_name
@@ -353,10 +429,8 @@ final class ForecastController extends Controller
     private function form(array $t, array $errors, ?int $id, int $status = 200): Response
     {
         Page::set(['title' => $id ? 'Ubah item proyeksi' : 'Tambah item proyeksi', 'subtitle' => 'Tidak memengaruhi saldo aktual']);
-        $own = array_map(static fn($a) => (string) $a['name'], Lookup::accounts());
-        $cp = array_values(array_unique(array_map(static fn($c) => (string) $c['label'], Lookup::counterpartyAccounts())));
-        $r = $this->view('forecast/form', ['t' => $t, 'errors' => $errors, 'id' => $id, 'locked' => $id ? (bool) LinkService::info([$id]) : false,
-            'ownAccounts' => $own, 'partyAccounts' => array_values(array_diff($cp, $own))]);
+        $accounts = Db::all('SELECT id, name, bank_name, account_no FROM accounts WHERE is_active = 1 ORDER BY sort_order, id');
+        $r = $this->view('forecast/form', ['t' => $t, 'errors' => $errors, 'id' => $id, 'accounts' => $accounts, 'locked' => $id ? (bool) LinkService::info([$id]) : false]);
         $r->status = $status;
         return $r;
     }

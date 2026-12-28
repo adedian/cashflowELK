@@ -1,6 +1,6 @@
-<?php /** Pemilih bulan ala kalender untuk daftar yang dikelompokkan per bulan (Piutang, Hutang, Pembelian). Diatur public/assets/js/ym-filter.js.
+<?php /** Pemilih bulan ala kalender untuk daftar yang dikelompokkan per bulan (Piutang Proyek). Diatur public/assets/js/ym-filter.js.
  * Kepala = tahun (‹ 2026 ›; klik tahunnya memilih/mengosongkan semua bulan tahun itu), isi = Jan–Des dengan tanda centang; bulan tercentang yang tampil.
- * @var array $groups hasil group_by_month() */ ?>
+ * @var array $groups hasil group_by_month() @var ?string $noneLabel nama kelompok tanpa tanggal */ $noneLabel = $noneLabel ?? 'Tanpa tanggal'; ?>
 <?php if (count($groups) > 1):
     $byYear = [];
     foreach ($groups as $ymk => $gg) { $byYear[$ymk === '' ? 'none' : substr((string) $ymk, 0, 4)][(string) $ymk] = count($gg); }
@@ -10,7 +10,7 @@
     sort($years);   // naik: ‹ = tahun lebih lama, › = lebih baru
     $short = [1 => 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 ?>
-  <div class="ym-bar no-print" id="ymBar" role="group" aria-label="Filter bulan" data-years="<?= e(implode(',', $years)) ?>">
+  <div class="ym-bar no-print" id="ymBar" role="group" aria-label="Filter bulan" data-years="<?= e(implode(',', $years)) ?>" data-none="<?= e($noneLabel) ?>">
     <span class="muted">Bulan:</span>
     <div class="ym-field">
       <button type="button" class="ym-btn" aria-haspopup="true" aria-expanded="false"><span class="ym-summary">Semua bulan</span><svg class="i i-sm" aria-hidden="true"><use href="#i-chev-d"/></svg></button>
@@ -28,7 +28,7 @@
         </div>
         <?php endforeach; ?>
         <?php if ($noneN): ?>
-        <button type="button" class="ym-m ym-none" data-ym="none" aria-pressed="true"><svg class="i i-sm ym-tick" aria-hidden="true"><use href="#i-check"/></svg>Tanpa tanggal <small>(<?= $noneN ?>)</small></button>
+        <button type="button" class="ym-m ym-none" data-ym="none" aria-pressed="true"><svg class="i i-sm ym-tick" aria-hidden="true"><use href="#i-check"/></svg><?= e($noneLabel) ?> <small>(<?= $noneN ?>)</small></button>
         <?php endif; ?>
         <div class="ym-foot">
           <button type="button" class="ym-link" data-ym-allbtn>Tampilkan semua</button>

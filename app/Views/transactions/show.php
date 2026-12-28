@@ -1,5 +1,5 @@
 <?php
-/** @var ?array $mirrorSrc @var ?array $mirrorOut @var array $t @var array $lines @var array $itemRows @var array $hist @var bool $isAdmin @var array $related @var ?array $fcDecision */
+/** @var array $t @var array $lines @var array $itemRows @var array $hist @var bool $isAdmin @var bool $canDelete @var array $related @var ?array $fcDecision @var string $cpHolder @var ?array $mirrorSrc @var ?array $mirrorOut */
 $inn = bccomp((string) $t['debit'], '0', 2) !== 0;
 $amount = $inn ? $t['debit'] : $t['credit'];
 $void = $t['voided_at'] !== null;
@@ -18,9 +18,9 @@ $void = $t['voided_at'] !== null;
       <?php if ($void): ?><span class="pill pill-gray">Dibatalkan</span><?php endif; ?>
     </div>
     <?php if (!empty($mirrorSrc)): ?>
-      <div class="alert alert-info mb-2">Mutasi ini <b>tercatat otomatis</b> dari mutasi <a href="<?= e(url('/transactions/' . (int) $mirrorSrc['id'])) ?>"><?= e($mirrorSrc['voucher_code'] ?: '#' . $mirrorSrc['id']) ?></a> di <?= e($mirrorSrc['account_name']) ?> (bukan pendapatan / biaya). Tidak dapat diubah atau dibatalkan sendiri; ubah atau batalkan mutasi asalnya, mutasi ini ikut berubah.</div>
+      <div class="alert alert-info mb-2">Mutasi ini <b>tercatat otomatis</b> dari transaksi <a href="<?= e(url('/transactions/' . (int) $mirrorSrc['id'])) ?>"><?= e($mirrorSrc['voucher_code'] ?: '#' . $mirrorSrc['id']) ?></a> di <?= e($mirrorSrc['account_name']) ?> (bukan pendapatan / biaya). Tidak dapat diubah atau dibatalkan sendiri; ubah atau batalkan transaksi asalnya, mutasi ini ikut berubah.</div>
     <?php elseif (!empty($mirrorOut)): ?>
-      <div class="alert alert-info mb-2">Pihak mutasi ini adalah rekening internal, sehingga mutasi lawannya <?= $mirrorOut['voided_at'] === null ? 'tercatat otomatis' : '(dibatalkan)' ?> di <b><?= e($mirrorOut['account_name']) ?></b>: <a href="<?= e(url('/transactions/' . (int) $mirrorOut['id'])) ?>"><?= e($mirrorOut['voucher_code'] ?: '#' . $mirrorOut['id']) ?></a>. Perubahan atau pembatalan mutasi ini ikut diterapkan di sana.</div>
+      <div class="alert alert-info mb-2">Pihak transaksi ini adalah rekening internal, sehingga mutasi lawannya <?= $mirrorOut['voided_at'] === null ? 'tercatat otomatis' : '(dibatalkan)' ?> di <b><?= e($mirrorOut['account_name']) ?></b>: <a href="<?= e(url('/transactions/' . (int) $mirrorOut['id'])) ?>"><?= e($mirrorOut['voucher_code'] ?: '#' . $mirrorOut['id']) ?></a>. Perubahan atau pembatalan transaksi ini ikut diterapkan di sana.</div>
     <?php endif; ?>
     <?php if ($void): ?>
       <div class="alert alert-warn mb-2">Dibatalkan <?= e(fmt_date($t['voided_at'], 'd/m/Y H:i')) ?> oleh <?= e($t['voided_name'] ?? '-') ?>. Alasan: <?= e($t['void_reason'] ?? '-') ?>. Transaksi ini tidak dihitung dalam saldo.</div>
@@ -30,18 +30,20 @@ $void = $t['voided_at'] !== null;
       <dt>Kode bukti</dt><dd><?= e($t['voucher_code'] ?: '-') ?></dd>
       <dt>Rekening</dt><dd><?= e($t['account_name']) ?></dd>
       <dt>Pihak</dt><dd><?= e($t['counterparty'] ?: '-') ?></dd>
-      <?php if ($isAdmin): ?><dt>Detail rekening pihak</dt><dd><?= e($t['counterparty_detail'] ?: '-') ?></dd><?php endif; ?>
+      <?php if ($isAdmin): ?><dt>Detail rekening pihak</dt><dd><?= e(cp_label($t['counterparty_detail']) ?: '-') ?></dd><?php endif; ?>
+      <?php if ($isAdmin && ($cpHolder ?? '') !== ''): ?><dt>Nama pemilik rekening</dt><dd><?= e($cpHolder) ?></dd><?php endif; ?>
       <?php if (!$itemRows): ?>
       <dt>Kategori</dt><dd><?= e($t['category_name'] ?: 'Belum dikategorikan') ?><?php if ($t['category_kind']): ?> <span class="pill pill-blue"><?= e($t['category_kind']) ?></span><?php endif; ?></dd>
       <dt>Proyek</dt><dd><?= e($t['project_name'] ?: '-') ?></dd>
       <?php endif; ?>
       <?php if ($itemRows): ?>
       <dt>Uraian</dt><dd>
-        <table class="tbl tx-lines"><thead><tr><th>#</th><th>Uraian</th><th>No. Invoice / PO</th><th>Kategori</th><th>Proyek</th><th class="r">Jumlah</th></tr></thead><tbody>
+        <?php $hasRef = (bool) array_filter($itemRows, static fn($l) => trim((string) ($l['ref_no'] ?? '')) !== ''); $hasNote = (bool) array_filter($itemRows, static fn($l) => trim((string) ($l['note'] ?? '')) !== ''); ?>
+        <table class="tbl tx-lines"><thead><tr><th>#</th><th>Uraian</th><?php if ($hasRef): ?><th>No. Invoice / PO</th><?php endif; ?><th>Kategori</th><th>Proyek</th><th class="r">Jumlah</th><?php if ($hasNote): ?><th>Catatan</th><?php endif; ?></tr></thead><tbody>
           <?php foreach ($itemRows as $l): $neg = bccomp((string) $l['amount'], '0', 2) < 0; ?>
-          <tr><td><?= (int) $l['line_no'] ?>.</td><td><?= e($l['description']) ?></td><td><?= e($l['ref_no'] ?? '') !== '' ? e($l['ref_no']) : '-' ?></td><td><?= e($l['category_name'] ?? 'Belum dikategorikan') ?></td><td><?= e($l['project_name'] ?? '-') ?></td><td class="r num <?= $neg ? 'neg' : '' ?>"><?= e(money($l['amount'])) ?></td></tr>
+          <tr><td><?= (int) $l['line_no'] ?>.</td><td><?= e($l['description']) ?><?php if (($l['pph_pct'] ?? null) !== null): ?> <span class="pill pill-yellow" title="Baris potongan PPh otomatis: <?= e(\App\Services\TransactionService::pctText($l['pph_pct'])) ?>% × (jumlah uraian ÷ 0,11)">PPh otomatis</span><?php endif; ?></td><?php if ($hasRef): ?><td><?= e($l['ref_no'] ?? '') ?></td><?php endif; ?><td><?= e($l['category_name'] ?? 'Belum dikategorikan') ?></td><td><?= e($l['project_name'] ?? '-') ?></td><td class="r num <?= $neg ? 'neg' : '' ?>"><?= e(money($l['amount'])) ?></td><?php if ($hasNote): ?><td><?= e($l['note'] ?? '') ?></td><?php endif; ?></tr>
           <?php endforeach; ?>
-          <tr class="tot"><td></td><td colspan="4"><b>Total</b></td><td class="r num"><b><?= e(money($amount)) ?></b></td></tr>
+          <tr class="tot"><td></td><td colspan="<?= 1 + ($hasRef ? 1 : 0) + 2 ?>"><b>Total</b></td><td class="r num"><b><?= e(money($amount)) ?></b></td><?php if ($hasNote): ?><td></td><?php endif; ?></tr>
         </tbody></table>
       </dd>
       <?php elseif (count($lines) > 1): ?>
@@ -56,9 +58,9 @@ $void = $t['voided_at'] !== null;
       <?php else: ?>
       <dt>Uraian</dt><dd><?= e($t['description'] ?: '-') ?></dd>
       <?php endif; ?>
-      <dt>No. Invoice / PO</dt><dd><?= e($t['ref_no'] ?: '-') ?></dd>
+      <dt>No. referensi (invoice/PO)</dt><dd><?= e($t['ref_no'] ?: '-') ?></dd>
+      <?php if (trim((string) ($t['note'] ?? '')) !== '' || !$itemRows): ?><dt>Catatan</dt><dd style="white-space:pre-wrap"><?= e($t['note'] ?: '-') ?></dd><?php endif; ?>
       <dt>Status data</dt><dd><?= !empty($t['incomplete']) ? '<span class="pill pill-red">Belum komplit</span>' : '<span class="pill pill-green">Komplit</span>' ?></dd>
-      <dt>Catatan</dt><dd style="white-space:pre-wrap"><?= e($t['note'] ?: '-') ?></dd>
       <?php if ($isAdmin && !empty($t['flag'])): ?><dt>Perlu ditinjau</dt><dd><span class="pill pill-yellow"><?= e($t['flag']) ?></span></dd><?php endif; ?>
       <?php if ($isAdmin && !empty($t['source_sheet'])): ?><dt>Sumber Excel</dt><dd><?= e($t['source_sheet']) ?> baris <?= (int) $t['source_row'] ?></dd><?php endif; ?>
       <?php if ($related['links'] || $related['legacy']): ?><dt>Terhubung ke</dt><dd>
@@ -71,7 +73,7 @@ $void = $t['voided_at'] !== null;
       <dt>Terakhir diubah</dt><dd><?= e(fmt_date($t['updated_at'], 'd/m/Y H:i')) ?> <?= $t['updated_name'] ? 'oleh ' . e($t['updated_name']) : '' ?></dd>
     </dl>
 
-    <?php if ($isAdmin && empty($mirrorSrc)): ?>
+    <?php if (!empty($canDelete) && empty($mirrorSrc)): ?>
     <div class="mt-3" style="display:flex;gap:10px;flex-wrap:wrap">
       <?php if (!$void): ?>
         <form method="post" action="<?= e(url('/transactions/' . (int) $t['id'] . '/void')) ?>" data-confirm="Batalkan transaksi ini? Transaksi tidak lagi dihitung dalam saldo, tetapi riwayatnya tetap tersimpan dan dapat dipulihkan." data-confirm-title="Batalkan transaksi" data-confirm-ok="Ya, batalkan" data-reason="required">

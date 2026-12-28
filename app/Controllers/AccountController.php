@@ -30,10 +30,8 @@ final class AccountController extends Controller
         $row = Db::one('SELECT password_hash FROM users WHERE id = ?', [(int) $u['id']]);
         if (!$row || !password_verify($cur, $row['password_hash'])) {
             $error = 'Password saat ini salah.';
-        } elseif (strlen($new) < 10) {
-            $error = 'Password baru minimal 10 karakter.';
-        } elseif (!preg_match('/[A-Za-z]/', $new) || !preg_match('/\d/', $new)) {
-            $error = 'Password baru harus mengandung huruf dan angka.';
+        } elseif ($new === '') {
+            $error = 'Password baru wajib diisi.';
         } elseif ($new !== $conf) {
             $error = 'Konfirmasi password tidak sama.';
         } elseif (hash_equals($cur, $new)) {

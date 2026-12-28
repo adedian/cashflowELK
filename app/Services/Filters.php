@@ -8,10 +8,13 @@ use App\Core\Request;
 /** Membaca & memvalidasi filter dari query string (semua nilai divalidasi sebelum dipakai di SQL terikat). */
 final class Filters
 {
-    public const TUTUP_COOKIE = 'cf_tutup_bulan';              // Mutasi Bank: "YYYY-MM-DD..YYYY-MM-DD" (juga "YYYY-MM"; nilai lama "1" = bulan berjalan)
-    public const TUTUP_PIUTANG_COOKIE = 'cf_tutup_piutang';    // Piutang Usaha (hanya Super Admin): bulan-bulan terpilih di filter Bulan, "YYYY-MM,YYYY-MM,..."
+    public const TUTUP_KEY = 'tutup_bulan';
+    /** Saklar Tutup bulan khusus menu Proyeksi (terpisah dari Transaksi, seperti cookie terpisah per menu di Cashflow MRB). */
+    public const TUTUP_PROYEKSI_KEY = 'tutup_proyeksi';
+    /** "Tutup bulan" Piutang Proyek (seperti Piutang Usaha Cashflow MRB): cookie di browser Super Admin, bulan terpilih "YYYY-MM,YYYY-MM,...". */
+    public const TUTUP_PIUTANG_COOKIE = 'cf_tutup_piutang_elk';
 
-    /** Bulan-bulan yang "ditutup" di Piutang Usaha menurut cookie (urut naik, "YYYY-MM"), atau null. */
+    /** @return string[]|null bulan yang ditutup menurut cookie, urut naik; null bila tidak aktif / isinya tidak sah. */
     public static function tutupMonths(string $cookie): ?array
     {
         $v = (string) ($_COOKIE[$cookie] ?? '');
@@ -23,24 +26,47 @@ final class Filters
         return $m;
     }
 
-    /** Rentang tanggal "Tutup bulan" menurut cookie, [dari, sampai] (YYYY-MM-DD), atau null. */
-    public static function tutupRange(string $cookie): ?array
+    /** Nilai mentah "Tutup bulan" di app_settings: '0'/'' = mati; 'YYYY-MM-DD..YYYY-MM-DD' = rentang pilihan Super Admin; '1' = nilai lama (bulan berjalan s.d. hari ini). */
+    private static function tutupNilai(string $key = self::TUTUP_KEY): string
     {
-        $v = (string) ($_COOKIE[$cookie] ?? '');
-        if ($v === '1') {
-            $v = date('Y-m');
+        return (string) \App\Models\Setting::get($key, '0');
+    }
+
+    /** Status "Tutup bulan" (disimpan di app_settings, bukan cookie per-browser): saklar GLOBAL yang hanya diubah Super Admin. */
+    public static function tutupAktif(string $key = self::TUTUP_KEY): bool
+    {
+        $v = self::tutupNilai($key);
+        return $v !== '' && $v !== '0';
+    }
+
+    /** Rentang tanggal untuk disimpan: "YYYY-MM-DD..YYYY-MM-DD" (urut naik), atau null bila salah satu tanggal tidak sah. */
+    public static function tutupSusun(?string $from, ?string $to): ?string
+    {
+        $a = self::date($from);
+        $b = self::date($to);
+        if ($a === null || $b === null) {
+            return null;
         }
-        if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $v)) {
-            return [$v . '-01', date('Y-m-t', strtotime($v . '-01'))];
-        }
-        if (preg_match('/^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/', $v, $m)) {
+        return $a <= $b ? $a . '..' . $b : $b . '..' . $a;
+    }
+
+    /** Apakah penutupan berlaku untuk pengguna saat ini: semua akun KECUALI Super Admin (Viewer, Accounting, dst. ikut tertutup). */
+    public static function tutupBerlaku(string $key = self::TUTUP_KEY): bool
+    {
+        return self::tutupAktif($key) && !is_admin();
+    }
+
+    /** Periode yang dipaksakan Tutup bulan: rentang yang dipilih Super Admin; bila nilai lama ('1'), tanggal 1 bulan berjalan s.d. hari ini. @return array{0:string,1:string} */
+    public static function tutupPeriode(string $key = self::TUTUP_KEY): array
+    {
+        if (preg_match('/^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/', self::tutupNilai($key), $m)) {
             $a = self::date($m[1]);
             $b = self::date($m[2]);
             if ($a !== null && $b !== null) {
                 return $a <= $b ? [$a, $b] : [$b, $a];
             }
         }
-        return null;
+        return [date('Y-m-01'), date('Y-m-d')];
     }
 
     public static function date(?string $v): ?string
@@ -80,12 +106,14 @@ final class Filters
         if ($from && $to && $from > $to) {
             [$from, $to] = [$to, $from];
         }
-        // "Tutup bulan": cookie (rentang tanggal dipilih + kotak centang di daftar Transaksi; bertahan sampai dicentang ulang) memaksa
-        // periode = rentang itu, walau aplikasi ditutup/refresh.
-        $tr = self::tutupRange(self::TUTUP_COOKIE);
-        $tutup = $tr !== null;
-        if ($tutup) {
-            [$from, $to] = $tr;
+        // "Tutup bulan": pengaturan GLOBAL (app_settings.tutup_bulan), hanya Super Admin yang dapat mengubahnya lewat kotak centang di daftar
+        // Transaksi. Bila aktif, semua akun KECUALI Super Admin (Viewer, Accounting) dipaksa melihat periode tanggal 1 bulan berjalan s.d. hari ini.
+        // Super Admin tidak dibatasi (kotak centangnya tetap tampil sesuai status global).
+        $tutup = self::tutupAktif();
+        $lock = self::tutupBerlaku();
+        [$tFrom, $tTo] = $tutup ? self::tutupPeriode() : [null, null];
+        if ($lock) {
+            [$from, $to] = [$tFrom, $tTo];
         }
         $dir = $r->str('dir');
         $kind = $r->str('kind');
@@ -96,8 +124,8 @@ final class Filters
             'dir' => in_array($dir, ['in', 'out'], true) ? $dir : '',
             'kind' => in_array($kind, ['pendapatan', 'biaya', 'pajak', 'pembiayaan', 'transfer', 'lainnya'], true) ? $kind : '',
             'party' => mb_substr(trim($r->str('party')), 0, 190),
+            'q' => $q, 'flagged' => $r->str('flagged') === '1', 'tutup' => $tutup, 'tutupLock' => $lock, 'tutup_from' => $tFrom, 'tutup_to' => $tTo,
             'status' => in_array($r->str('status'), ['komplit', 'belum'], true) ? $r->str('status') : '',   // status data: komplit | belum (belum komplit)
-            'q' => $q, 'flagged' => $r->str('flagged') === '1', 'tutup' => $tutup, 'tutup_from' => $tr[0] ?? null, 'tutup_to' => $tr[1] ?? null,
         ];
     }
 }

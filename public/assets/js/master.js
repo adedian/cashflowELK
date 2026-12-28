@@ -14,52 +14,77 @@
   sync();
 })();
 
-/* Master Data: kotak cari di atas setiap daftar. Menyaring baris di sisi klien (semua baris sudah dimuat) berdasarkan teks sel,
-   isi kolom input, dan pilihan dropdown yang terpilih; kolom aksi dan checkbox tidak ikut dicocokkan. Baris tabel selalu terbuka untuk diubah (tombol Simpan / Hapus di kolom Aksi), seperti HME. */
+/* Rekening Lawan: "+ Rekening" di baris mengisi Pihak pada formulir tambah, tinggal isi bank & nomor. */
+document.addEventListener('click', function (e) {
+  var b = e.target.closest ? e.target.closest('[data-cp-add]') : null;
+  var party = document.getElementById('ncp'), bank = document.getElementById('ncb');
+  if (!b || !party || !bank) return;
+  party.value = b.getAttribute('data-cp-add');
+  ['ncb', 'ncn', 'nch'].forEach(function (id) { var f = document.getElementById(id); if (f) f.value = ''; });
+  party.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  bank.focus({ preventScroll: true });
+});
+
+/* Master Data (semua tab): kotak "Cari" di atas tabel — menyaring baris saat mengetik (tanpa memuat ulang halaman).
+   Yang dicocokkan: teks sel + isi kolom isian (input) + pilihan yang sedang terpilih pada dropdown. Beberapa kata = semuanya harus cocok.
+   Huruf besar/kecil dan aksen diabaikan. Baris pesan kosong (satu sel colspan) tidak ikut disaring. */
 (function () {
   'use strict';
-  function norm(s) { return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
-  function rowText(tr) {
-    var parts = [];
-    Array.prototype.forEach.call(tr.cells, function (td) {
-      if (td.querySelector('[data-row-save], [data-open-modal]')) { return; }   // kolom aksi tidak ikut dicari
-      var c = td.cloneNode(true);
-      Array.prototype.forEach.call(c.querySelectorAll('select, form, input'), function (n) { n.remove(); });
-      parts.push(c.textContent);
-      Array.prototype.forEach.call(td.querySelectorAll('input, select'), function (el) {
-        if (el.type === 'hidden' || el.type === 'checkbox' || el.type === 'radio') { return; }
-        parts.push(el.tagName === 'SELECT' ? (el.selectedOptions[0] ? el.selectedOptions[0].text : '') : el.value);
-      });
-    });
-    return norm(parts.join(' '));
-  }
-  Array.prototype.forEach.call(document.querySelectorAll('input[data-table-search]'), function (box) {
-    var card = box.closest('.card');
-    var table = card && card.querySelector('table.tbl');
-    if (!table || !table.tBodies[0]) { return; }
-    var count = card.querySelector('[data-table-count]');
-    var body = table.tBodies[0];
-    var rows = Array.prototype.filter.call(body.rows, function (tr) { return !tr.querySelector('td[colspan]'); });
-    var none = document.createElement('tr');
-    none.className = 'tbl-none hidden';
-    none.innerHTML = '<td colspan="' + table.tHead.rows[0].cells.length + '" class="muted">Tidak ada data yang cocok.</td>';
-    body.appendChild(none);
-    function apply() {
-      var words = norm(box.value).split(' ').filter(Boolean);
-      var shown = 0;
-      rows.forEach(function (tr) {
-        var ok = true;
-        if (words.length) { var t = rowText(tr); ok = words.every(function (w) { return t.indexOf(w) !== -1; }); }
-        tr.classList.toggle('hidden', !ok);
+  var norm = function (s) {
+    s = String(s || '').toLowerCase();
+    return s.normalize ? s.normalize('NFD').replace(/[̀-ͯ]/g, '') : s;
+  };
+  document.querySelectorAll('.content .table-wrap > table.tbl').forEach(function (table, ti) {
+    var wrap = table.parentNode, tbody = table.tBodies[0];
+    if (!tbody) { return; }
+    var rows = [].slice.call(tbody.rows).filter(function (r) { return !(r.cells.length === 1 && r.cells[0].colSpan > 1); });
+    if (!rows.length) { return; }
+
+    var bar = document.createElement('div');
+    bar.className = 'master-search';
+    var id = 'masterSearch' + ti;
+    bar.innerHTML = '<label class="sr-only" for="' + id + '">Cari di daftar ini</label>' +
+      '<svg class="i" aria-hidden="true"><use href="#i-search"/></svg>' +
+      '<input class="input" id="' + id + '" type="search" placeholder="Cari di daftar ini…" autocomplete="off">' +
+      '<span class="master-search-n" aria-live="polite"></span>';
+    wrap.parentNode.insertBefore(bar, wrap);
+    var q = bar.querySelector('input'), count = bar.querySelector('.master-search-n');
+
+    var none = document.createElement('p');
+    none.className = 'muted master-search-none';
+    none.style.cssText = 'padding:14px 18px;margin:0';
+    none.hidden = true;
+    none.textContent = 'Tidak ada yang cocok dengan pencarian.';
+    wrap.parentNode.insertBefore(none, wrap.nextSibling);
+
+    var base = new Map();   // teks tetap per baris (tanpa kolom isian), dihitung sekali
+    var staticText = function (row) {
+      if (!base.has(row)) {
+        var c = row.cloneNode(true);
+        c.querySelectorAll('input,select,textarea,button,form,script,style').forEach(function (n) { n.remove(); });
+        base.set(row, c.textContent || '');
+      }
+      return base.get(row);
+    };
+    var haystack = function (row) {
+      var t = staticText(row);
+      row.querySelectorAll('input:not([type=hidden]):not([type=checkbox]),textarea').forEach(function (i) { t += ' ' + i.value; });
+      row.querySelectorAll('select').forEach(function (s) { var o = s.options[s.selectedIndex]; if (o) { t += ' ' + o.textContent; } });
+      return norm(t);
+    };
+    var run = function () {
+      var words = norm(q.value).split(/\s+/).filter(Boolean), shown = 0;
+      rows.forEach(function (row) {
+        var hay = words.length ? haystack(row) : '';
+        var ok = words.every(function (w) { return hay.indexOf(w) !== -1; });
+        row.style.display = ok ? '' : 'none';
         if (ok) { shown++; }
       });
-      none.classList.toggle('hidden', shown > 0 || !rows.length);
-      if (count) { count.textContent = words.length ? shown + ' dari ' + rows.length + ' data' : rows.length + ' data'; }
-    }
-    box.addEventListener('input', apply);
-    box.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Escape' && box.value) { box.value = ''; apply(); ev.stopPropagation(); }
-    });
-    apply();
+      none.hidden = shown !== 0;
+      count.textContent = words.length ? shown + ' dari ' + rows.length : rows.length + ' baris';
+    };
+    q.addEventListener('input', run);
+    q.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); } });
+    run();
   });
 })();

@@ -13,6 +13,8 @@
       document.querySelectorAll('[data-loan]').forEach(function (el) { el.textContent = el.getAttribute(loan ? 'data-loan' : 'data-std'); });
       document.querySelectorAll('[data-loan-only]').forEach(function (el) { el.hidden = !loan; });
       document.querySelectorAll('[data-std-only]').forEach(function (el) { el.hidden = loan; });
+      var due = document.querySelector('[data-due-only]');   // jatuh tempo hanya untuk Hutang Usaha
+      if (due) { due.hidden = cat.value !== 'usaha'; if (due.hidden) { var di = due.querySelector('input'); if (di) di.value = ''; } }
     });
   }
 
@@ -29,7 +31,7 @@
         var q = res.getAttribute('data-query') || '';
         fetch(H.url('/debts') + '?' + q + (q ? '&' : '') + 'partial=1', { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
           .then(function (r) { return r.ok ? r.text() : null; })
-          .then(function (html) { if (html !== null) { res.innerHTML = html; if (window.ELKYm) window.ELKYm.apply(); H.toast('Daftar hutang diperbarui.', 'info', 2500); } })
+          .then(function (html) { if (html !== null) { res.innerHTML = html; if (window.ELK.ym) window.ELK.ym.apply(); H.toast('Daftar hutang diperbarui.', 'info', 2500); } })
           .catch(function () { /* coba lagi pada perubahan berikutnya */ });
       } else if (document.getElementById('debtDetail')) {
         H.toast('Data hutang ini baru saja diubah. Muat ulang halaman untuk melihat versi terbaru.', 'info', 6000);

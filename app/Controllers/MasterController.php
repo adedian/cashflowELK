@@ -33,8 +33,8 @@ final class MasterController extends Controller
         } elseif ($tab === 'projects') {
             $data['rows'] = Db::all('SELECT p.*, (SELECT COUNT(DISTINCT t.id) FROM transactions t LEFT JOIN transaction_items i ON i.transaction_id = t.id WHERE t.voided_at IS NULL AND (t.project_id = p.id OR i.project_id = p.id)) AS n FROM projects p ORDER BY p.name');
         } elseif ($tab === 'accounts') {
-            $data['rows'] = Db::all('SELECT a.*, (SELECT COUNT(*) FROM transactions t WHERE t.account_id = a.id) AS n, pt.name AS party_name FROM accounts a LEFT JOIN parties pt ON pt.id = a.party_id ORDER BY a.name, a.id');   // abjad A–Z
-            $data['partyOpts'] = Db::all('SELECT id, name FROM parties WHERE is_active = 1 ORDER BY name');   // pilihan "Pihak terkait" (mutasi lawan otomatis)
+            $data['rows'] = Db::all('SELECT a.*, (SELECT COUNT(*) FROM transactions t WHERE t.account_id = a.id) AS n, pt.name AS party_name FROM accounts a LEFT JOIN parties pt ON pt.id = a.party_id ORDER BY a.sort_order, a.id');
+            $data['partyOpts'] = Db::all('SELECT id, name FROM parties WHERE is_active = 1 OR id IN (SELECT party_id FROM accounts WHERE party_id IS NOT NULL) ORDER BY name');   // pilihan "Pihak terkait" (mutasi lawan otomatis)
             $editId = $this->req->int('edit', 0);
             $data['edit'] = null;
             foreach ($data['rows'] as $r) {
@@ -191,10 +191,11 @@ final class MasterController extends Controller
         $hint = $no !== null ? substr($no, -4) : (preg_replace('/\D/', '', $this->name('acct_hint', 8)) ?: null);
         $show = $this->req->bool('show_on_dashboard') ? 1 : 0;
         $vsee = $this->req->bool('viewer_can_see_no') ? 1 : 0;
-        // Pihak terkait: mutasi dengan Pihak ini otomatis menghasilkan mutasi lawan di rekening ini (MirrorService). Satu Pihak = satu rekening.
+        // Pihak terkait: transaksi dengan Pihak ini otomatis menghasilkan mutasi lawan di rekening ini (MirrorService). Satu Pihak = satu rekening.
         $partyId = $this->req->int('party_id', 0);
         if ($partyId > 0) {
-            if (!Db::val('SELECT id FROM parties WHERE id = ? AND is_active = 1', [$partyId])) {
+            $curParty = $id === '' ? 0 : (int) Db::val('SELECT COALESCE(party_id, 0) FROM accounts WHERE id = ?', [(int) $id]);
+            if (!Db::val('SELECT id FROM parties WHERE id = ? AND (is_active = 1 OR id = ?)', [$partyId, $curParty])) {
                 $this->flash('error', 'Pihak terkait tidak valid.');
                 return $this->back($retry);
             }
@@ -203,7 +204,9 @@ final class MasterController extends Controller
                 return $this->back($retry);
             }
         }
-        $info = ['bank_name' => $bank, 'account_holder' => $holder, 'account_no' => $no, 'show_on_dashboard' => $show, 'viewer_can_see_no' => $vsee, 'party_id' => $partyId > 0 ? $partyId : null];
+        // awalan kode bukti otomatis (BM/BK bila kosong); 1–10 huruf/angka
+        $info = ['bank_name' => $bank, 'account_holder' => $holder, 'account_no' => $no, 'show_on_dashboard' => $show, 'viewer_can_see_no' => $vsee, 'party_id' => $partyId > 0 ? $partyId : null,
+            'voucher_prefix_in' => \App\Services\VoucherCode::cleanPrefix($this->req->str('voucher_prefix_in')), 'voucher_prefix_out' => \App\Services\VoucherCode::cleanPrefix($this->req->str('voucher_prefix_out'))];
         Db::tx(function () use ($id, $name, $limit, $hint, $sort, $info) {
             if ($id === '') {
                 $code = strtoupper(preg_replace('/[^A-Za-z0-9-]/', '', $this->name('code', 20)));
@@ -230,8 +233,8 @@ final class MasterController extends Controller
                 // nomor lengkap tidak ditulis ke audit log; hanya 4 digit terakhir
                 Audit::log(
                     'account_update', 'account', $id, "Ubah rekening $name",
-                    ['name' => $old['name'], 'credit_limit' => $old['credit_limit'], 'is_active' => $old['is_active'], 'bank_name' => $old['bank_name'], 'account_holder' => $old['account_holder'], 'account_no' => self::maskNo($old['account_no']), 'show_on_dashboard' => $old['show_on_dashboard'], 'viewer_can_see_no' => $old['viewer_can_see_no']],
-                    ['name' => $name, 'credit_limit' => $limit, 'is_active' => $active, 'bank_name' => $info['bank_name'], 'account_holder' => $info['account_holder'], 'account_no' => self::maskNo($info['account_no']), 'show_on_dashboard' => $show, 'viewer_can_see_no' => $vsee]
+                    ['name' => $old['name'], 'credit_limit' => $old['credit_limit'], 'is_active' => $old['is_active'], 'bank_name' => $old['bank_name'], 'account_holder' => $old['account_holder'], 'account_no' => self::maskNo($old['account_no']), 'party_id' => $old['party_id'] ?? null, 'show_on_dashboard' => $old['show_on_dashboard'], 'viewer_can_see_no' => $old['viewer_can_see_no']],
+                    ['name' => $name, 'credit_limit' => $limit, 'is_active' => $active, 'bank_name' => $info['bank_name'], 'account_holder' => $info['account_holder'], 'account_no' => self::maskNo($info['account_no']), 'party_id' => $info['party_id'], 'show_on_dashboard' => $info['show_on_dashboard'], 'viewer_can_see_no' => $info['viewer_can_see_no']]
                 );
             }
             Version::bump('master');
@@ -299,7 +302,7 @@ final class MasterController extends Controller
     public function createPartyApi(): Response
     {
         $name = PartyService::clean($this->req->str('name'));
-        if ($name === '' || mb_strlen($name) > 255) {
+        if ($name === '' || mb_strlen(trim((string) preg_replace('/\s+/', ' ', $this->req->str('name')))) > 255) {   // clean() memotong; panjang asli diperiksa agar tidak tersimpan terpotong diam-diam
             return $this->fail('Nama customer wajib diisi (maks. 255 karakter).');
         }
         $existing = PartyService::canonical($name);
@@ -314,59 +317,79 @@ final class MasterController extends Controller
         return $this->ok(['name' => $name, 'created' => true]);
     }
 
-    /**
-     * Tambah cepat Kategori dari dropdown formulir Transaksi (JSON). Isian: name, dir (in|out; menentukan jenis awal: masuk → Pendapatan, keluar → Biaya;
-     * dapat diubah di Master Data → Kategori). Nama yang sudah ada dikembalikan apa adanya (tidak ganda); yang nonaktif ditolak dengan petunjuk.
-     */
+    /** Tambah cepat kategori dari formulir Transaksi (JSON). Nama yang sudah ada dikembalikan apa adanya (tidak ganda). */
     public function createCategoryApi(): Response
     {
         $name = preg_replace('/\s+/', ' ', $this->name('name', 120));
-        if ($name === '') {
-            return $this->fail('Nama kategori wajib diisi (maks. 120 karakter).');
+        // Jenis tidak lagi dipilih di dialog tambah cepat: ditentukan dari arah transaksi (masuk → pendapatan, keluar → biaya);
+        // dapat diubah di Master Data → Kategori. Parameter "kind" lama tetap diterima bila valid.
+        $kind = $this->req->str('kind');
+        if ($kind === '') {
+            $kind = $this->req->str('dir') === 'in' ? 'pendapatan' : 'biaya';
         }
-        $ex = Db::one('SELECT id, name, kind, is_active FROM categories WHERE name = ?', [$name]);
-        if ($ex) {
-            if (!(int) $ex['is_active']) {
-                return $this->fail('Kategori “' . $ex['name'] . '” sudah ada tetapi nonaktif. Aktifkan di Master Data → Kategori.');
+        if ($name === '' || !in_array($kind, self::KINDS, true)) {
+            return $this->fail('Nama kategori wajib diisi.');
+        }
+        $row = Db::one('SELECT id, name, kind, is_active FROM categories WHERE name = ?', [$name]);
+        if ($row) {
+            if (!(int) $row['is_active']) {
+                return $this->fail('Kategori “' . $row['name'] . '” sudah ada tetapi nonaktif. Aktifkan di Master Data → Kategori.');
             }
-            return $this->ok(['value' => (string) (int) $ex['id'], 'name' => $ex['name'], 'kind' => $ex['kind'], 'kind_label' => Lookup::KIND_LABEL[$ex['kind']] ?? $ex['kind'], 'created' => false]);
+            return $this->ok(['id' => (int) $row['id'], 'name' => $row['name'], 'kind' => $row['kind'], 'kind_label' => Lookup::KIND_LABEL[$row['kind']] ?? $row['kind'], 'created' => false]);
         }
-        $kind = $this->req->str('dir') === 'in' ? 'pendapatan' : 'biaya';
         $id = 0;
         Db::tx(function () use ($name, $kind, &$id) {
             $id = (int) Db::insert('categories', ['name' => $name, 'kind' => $kind]);
             Audit::log('category_create', 'category', (string) $id, "Tambah kategori $name ($kind) (dari formulir Transaksi)", null, ['name' => $name, 'kind' => $kind]);
             Version::bump('master');
-            Version::bump('transactions');
         });
-        return $this->ok(['value' => (string) $id, 'name' => $name, 'kind' => $kind, 'kind_label' => Lookup::KIND_LABEL[$kind] ?? $kind, 'created' => true]);
+        return $this->ok(['id' => $id, 'name' => $name, 'kind' => $kind, 'kind_label' => Lookup::KIND_LABEL[$kind] ?? $kind, 'created' => true]);
     }
 
-    /**
-     * Tambah cepat Proyek dari dropdown Proyek formulir Transaksi (JSON). Isian: name. Nama yang sudah ada dikembalikan apa adanya (tidak ganda);
-     * yang nonaktif ditolak dengan petunjuk.
-     */
+    /** Tambah cepat proyek dari formulir Transaksi (JSON). */
     public function createProjectApi(): Response
     {
         $name = preg_replace('/\s+/', ' ', $this->name('name', 160));
         if ($name === '') {
-            return $this->fail('Nama proyek wajib diisi (maks. 160 karakter).');
+            return $this->fail('Nama proyek wajib diisi.');
         }
-        $ex = Db::one('SELECT id, name, is_active FROM projects WHERE name = ?', [$name]);
-        if ($ex) {
-            if (!(int) $ex['is_active']) {
-                return $this->fail('Proyek “' . $ex['name'] . '” sudah ada tetapi nonaktif. Aktifkan di Master Data → Proyek.');
+        $row = Db::one('SELECT id, name, is_active FROM projects WHERE name = ?', [$name]);
+        if ($row) {
+            if (!(int) $row['is_active']) {
+                return $this->fail('Proyek “' . $row['name'] . '” sudah ada tetapi nonaktif. Aktifkan di Master Data → Proyek.');
             }
-            return $this->ok(['value' => (string) (int) $ex['id'], 'name' => $ex['name'], 'created' => false]);
+            return $this->ok(['id' => (int) $row['id'], 'name' => $row['name'], 'created' => false]);
         }
         $id = 0;
         Db::tx(function () use ($name, &$id) {
             $id = (int) Db::insert('projects', ['name' => $name]);
             Audit::log('project_create', 'project', (string) $id, "Tambah proyek $name (dari formulir Transaksi)", null, ['name' => $name]);
             Version::bump('master');
-            Version::bump('transactions');
         });
-        return $this->ok(['value' => (string) $id, 'name' => $name, 'created' => true]);
+        return $this->ok(['id' => $id, 'name' => $name, 'created' => true]);
+    }
+
+    /** Tambah cepat supplier / vendor / pihak pemberi hutang dari formulir Hutang (JSON). Nama yang sudah ada (tanpa beda huruf besar/kecil) dikembalikan apa adanya. */
+    public function createSupplierApi(): Response
+    {
+        $name = preg_replace('/\s+/', ' ', $this->name('name', 160));
+        if ($name === '') {
+            return $this->fail('Nama supplier wajib diisi.');
+        }
+        $row = Db::one('SELECT id, name, is_active FROM suppliers WHERE LOWER(name) = LOWER(?)', [$name]);
+        if ($row) {
+            if (!(int) $row['is_active']) {
+                return $this->fail('Supplier “' . $row['name'] . '” sudah ada tetapi nonaktif. Aktifkan di Master Data → Supplier.');
+            }
+            return $this->ok(['id' => (int) $row['id'], 'name' => $row['name'], 'created' => false]);
+        }
+        $id = 0;
+        Db::tx(function () use ($name, &$id) {
+            $id = (int) Db::insert('suppliers', ['name' => $name]);
+            Audit::log('supplier_create', 'supplier', (string) $id, "Tambah supplier $name (dari formulir Hutang)", null, ['name' => $name]);
+            Version::bump('master');
+        });
+        return $this->ok(['id' => $id, 'name' => $name, 'created' => true]);
     }
 
     /**
@@ -378,16 +401,6 @@ final class MasterController extends Controller
     {
         $bank = preg_replace('/\s+/', ' ', $this->name('bank', 80));
         $digits = preg_replace('/[\s.\-]/', '', trim($this->req->str('account_no')));
-        if ($bank === '' && $digits === '') {
-            // satu isian bebas dari dropdown "+ Tambah": "<Bank> <No. rekening>", mis. "BCA 1234567890"
-            $free = preg_replace('/\s+/', ' ', $this->name('name', 255));
-            if (preg_match('/^(.*\S)\s+([\d.\- ]{6,40})$/u', $free, $m)) {
-                $bank = mb_substr(trim($m[1]), 0, 80);
-                $digits = preg_replace('/[\s.\-]/', '', $m[2]);
-            } else {
-                return $this->fail('Tulis Bank lalu No. rekening, mis. BCA 1234567890.');
-            }
-        }
         $partyIn = PartyService::clean($this->req->str('party'));
         if ($bank === '') {
             return $this->fail('Nama bank wajib diisi.');
@@ -423,7 +436,7 @@ final class MasterController extends Controller
             if ($partyIn !== '' && $r['party_id'] !== null && (int) $r['party_id'] !== (int) $partyId) {
                 return $this->fail('Rekening ini sudah terdaftar atas pihak lain (“' . $r['label'] . '”).');
             }
-            return $this->ok(['id' => (int) $r['id'], 'label' => $r['label'], 'name' => $r['label'], 'created' => false, 'party' => $r['party_id'] !== null ? (string) Db::val('SELECT name FROM parties WHERE id = ?', [(int) $r['party_id']]) : null]);
+            return $this->ok(['id' => (int) $r['id'], 'label' => $r['label'], 'created' => false]);
         }
         $id = 0;
         $newParty = false;
@@ -439,7 +452,7 @@ final class MasterController extends Controller
             Audit::log('cpa_create', 'counterparty_account', (string) $id, "Tambah rekening lawan $label (dari formulir Transaksi)", null, ['label' => $label, 'party_id' => $partyId]);
             Version::bump('master');
         });
-        return $this->ok(['id' => $id, 'label' => $label, 'name' => $label, 'created' => true, 'party' => $partyName, 'party_created' => $newParty]);
+        return $this->ok(['id' => $id, 'label' => $label, 'created' => true, 'party' => $partyName, 'party_created' => $newParty]);
     }
 
     /* ---------- supplier (dropdown Nama supplier di formulir Hutang) ---------- */

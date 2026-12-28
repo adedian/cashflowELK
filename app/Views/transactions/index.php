@@ -23,8 +23,12 @@ $kinds = \App\Models\Lookup::KIND_LABEL;
         <option value="belum" <?= ($f['status'] ?? '') === 'belum' ? 'selected' : '' ?>>Data belum komplit</option>
       </select>
     </div>
-    <?= \App\Core\View::partial('partials/tutup_bulan', ['tutupCookie' => 'cf_tutup_bulan', 'tutupMode' => 'range', 'tutupForm' => 'txFilter', 'tutupActive' => !empty($f['tutup']),
-        'tutupHint' => 'Tentukan dulu tanggal Dari s.d. Sampai di Filter lanjutan, lalu centang Tutup bulan: daftar terkunci pada rentang itu. Tetap aktif walau aplikasi ditutup, sampai centang dihilangkan.']) ?>
+    <?php if ($isAdmin): ?>
+    <div class="field" style="flex:0 0 auto;justify-content:flex-end">
+      <?php $tutupInfo = !empty($f['tutup']) && !empty($f['tutup_from']) ? 'Aktif: ' . date('d/m/Y', strtotime($f['tutup_from'])) . ' s.d. ' . date('d/m/Y', strtotime($f['tutup_to'])) . '. ' : ''; ?>
+      <label class="check" title="<?= e($tutupInfo) ?>Tentukan dulu tanggal Dari s.d. Sampai di Filter lanjutan, lalu centang Tutup bulan: daftar terkunci pada rentang itu untuk SEMUA akun (Viewer &amp; Accounting) kecuali Super Admin. Tetap aktif walau aplikasi ditutup, sampai centang dihilangkan."><input type="checkbox" id="tutupBulan" <?= !empty($f['tutup']) ? 'checked' : '' ?>><b>Tutup bulan</b></label>
+    </div>
+    <?php endif; ?>
     <details class="collapse-m" style="flex:1 1 100%" <?= (!empty($f['tutup']) || $f['dir'] || $f['party'] || $f['category'] || $f['project'] || $f['from'] || $f['to'] || !empty($f['flagged']) || $includeVoid) ? 'open' : '' ?>>
     <summary class="btn btn-ghost btn-sm">Filter lanjutan</summary>
     <div class="filters" style="margin-top:12px">
@@ -61,11 +65,11 @@ $kinds = \App\Models\Lookup::KIND_LABEL;
     </div>
     <div class="field">
       <label for="from">Dari</label>
-      <input class="input" type="date" id="from" name="from" value="<?= e($f['from'] ?? '') ?>"<?= !empty($f['tutup']) ? ' readonly title="Dikunci oleh Tutup bulan"' : '' ?>>
+      <input class="input" type="date" id="from" name="from" value="<?= e($f['from'] ?? '') ?>"<?= !empty($f['tutupLock']) ? ' readonly title="Dikunci oleh Tutup bulan"' : '' ?>>
     </div>
     <div class="field">
       <label for="to">Sampai</label>
-      <input class="input" type="date" id="to" name="to" value="<?= e($f['to'] ?? '') ?>"<?= !empty($f['tutup']) ? ' readonly title="Dikunci oleh Tutup bulan"' : '' ?>>
+      <input class="input" type="date" id="to" name="to" value="<?= e($f['to'] ?? '') ?>"<?= !empty($f['tutupLock']) ? ' readonly title="Dikunci oleh Tutup bulan"' : '' ?>>
     </div>
     <?php if ($isAdmin): ?>
     <div class="field" style="flex:0 0 auto;justify-content:flex-end">

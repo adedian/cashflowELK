@@ -16,6 +16,13 @@
     return p.toString();
   }
 
+  // Balik tanda angka desimal berbentuk string ("12.50" -> "-12.50"); nol tetap nol.
+  function flipSign(s) {
+    s = String(s === null || s === undefined || s === '' ? '0' : s);
+    if (/^-?0*(\.0*)?$/.test(s)) return '0';
+    return s.charAt(0) === '-' ? s.slice(1) : '-' + s;
+  }
+
   // 1234567890 -> "1234 5678 90" (digit dikelompokkan agar mudah dibaca)
   function groupNo(n) { return String(n).replace(/(\d{4})(?=\d)/g, '$1 '); }
 
@@ -28,7 +35,9 @@
       var isLoan = a.mode === 'liability';
       var cls = isLoan ? 'liab' : (a.kind === 'facility' ? 'fac' : '');
       var type = isLoan ? 'Pinjaman' : (a.kind === 'facility' ? 'Fasilitas' : 'Bank');
-      var label = isLoan ? 'Pemakaian pinjaman' : (a.kind === 'facility' ? 'Saldo rekening fasilitas' : 'Saldo rekening');
+      var label = isLoan ? 'Saldo pinjaman' : (a.kind === 'facility' ? 'Saldo rekening fasilitas' : 'Saldo rekening');
+      // Pinjaman: yang ditampilkan saldo = −pemakaian (minus bila masih berutang; plus bila dibayar berlebih).
+      var shownBal = isLoan ? flipSign(a.balance) : a.balance;
       var neg = !isLoan && a.balance.charAt(0) === '-';
       var sub = '';
       if (a.limit !== null) sub = '<small>Sisa limit ' + H.money(a.remaining) + ' · limit ' + H.compact(a.limit) + '</small>';
@@ -49,7 +58,7 @@
         '<div class="acc-norow">' + no + '</div>' +
         (a.holder ? '<div class="acc-holder">a.n. ' + H.esc(a.holder) + '</div>' : '') +
         '</div>' +
-        '<a class="acc-bot" href="' + H.url('/transactions?account=' + a.id) + '"><div><small>' + label + '</small><div class="bal num ' + (neg ? 'neg' : '') + '">' + H.money(a.balance) + '</div>' + sub + '</div></a>' +
+        '<a class="acc-bot" href="' + H.url('/transactions?account=' + a.id) + '"><div><small>' + label + '</small><div class="bal num ' + (neg ? 'neg' : '') + '">' + H.money(shownBal) + '</div>' + sub + '</div></a>' +
         '</article>';
     }).join('');
   }
@@ -94,6 +103,7 @@
 
   function renderRecent(list) {
     var box = $('#recent');
+    if (!box) return;   // pengguna tanpa hak lihat Transaksi: panel tidak ada
     if (!list.length) { box.innerHTML = '<div class="empty"><svg class="i"><use href="#i-list"/></svg><p>Belum ada transaksi pada periode ini.</p></div>'; return; }
     box.innerHTML = list.map(function (t) {
       var inn = Number(t.debit) !== 0, amt = inn ? t.debit : t.credit;

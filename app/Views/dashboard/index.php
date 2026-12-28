@@ -51,7 +51,6 @@
   </div>
 </section>
 
-
 <section class="grid g-main">
   <div class="card">
     <div class="card-head"><h2>Mutasi masuk vs mutasi keluar usaha</h2><span class="muted" style="font-size:12.5px">per bulan</span></div>
@@ -76,7 +75,9 @@
   </div>
 </section>
 
+<?php if (can('transactions.view')): ?>
 <section class="card card-flush">
   <div class="card-head"><h2>Transaksi terbaru</h2><a href="<?= e(url('/transactions')) ?>" style="font-size:13px">Lihat semua</a></div>
   <div class="tx-list" id="recent" style="padding:0 18px 10px"><div class="skeleton" style="height:120px"></div></div>
 </section>
+<?php endif; ?>

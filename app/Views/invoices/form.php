@@ -1,4 +1,4 @@
-<?php /** @var array $t @var array $errors @var ?int $id @var string $kind @var array $parties @var array $items */
+<?php /** @var array $t @var array $errors @var ?int $id @var string $kind @var array $parties @var array $projects @var array $items */
 $v = static fn(string $k, $d = '') => $t[$k] ?? $d;
 $fe = static fn(string $k) => isset($errors[$k]) ? '<div class="err">' . e($errors[$k]) . '</div>' : '';
 $lampu = $kind === 'lampu';
@@ -8,15 +8,15 @@ $cur = trim((string) $v('customer'));
 $names = array_column($parties, 'name');
 ob_start(); ?>
       <div class="field full"><label for="customer">Customer <span class="req">*</span></label>
-        <select class="input" id="customer" name="customer" data-combo data-combo-create="/api/parties" data-combo-placeholder="Ketik untuk mencari customer…" required>
+        <div class="field-pick"><select class="input" id="customer" name="customer" data-combo data-combo-create="/api/parties" data-combo-placeholder="Ketik untuk mencari customer…" required>
           <option value="">— pilih customer —</option>
           <?php if ($cur !== '' && !in_array(mb_strtolower($cur), array_map('mb_strtolower', $names), true)): ?><option value="<?= e($cur) ?>" selected><?= e($cur) ?> (belum di master)</option><?php endif; ?>
           <?php foreach ($names as $pn): ?><option value="<?= e($pn) ?>" <?= mb_strtolower($pn) === mb_strtolower($cur) ? 'selected' : '' ?>><?= e($pn) ?></option><?php endforeach; ?>
-        </select>
-        <span class="help">Tidak ada di daftar? Ketik namanya lalu pilih “Tambah”. Daftar dikelola di <a href="<?= e(url('/master?tab=parties')) ?>">Master Data → Customer</a>.</span><?= $fe('customer') ?></div>
+        </select></div><?= $fe('customer') ?>
+        <span class="help">Tidak ada di daftar? Ketik namanya lalu pilih “Tambah”. Daftar dikelola di <a href="<?= e(url('/master?tab=parties')) ?>">Master Data → Customer</a>.</span></div>
 <?php $customerField = ob_get_clean();
 ?>
-<section class="card" style="max-width:<?= $lampu ? '980px' : '820px' ?>">
+<section class="card form-wide">
   <?php if ($errors): ?><div class="alert alert-danger mb-2" role="alert">Periksa kembali isian yang ditandai.</div><?php endif; ?>
   <form method="post" action="<?= e($id ? url('/invoices/' . $id) : url('/invoices')) ?>" novalidate<?= $lampu ? ' id="lampuForm"' : '' ?>>
     <?= csrf_field() ?>
@@ -33,23 +33,24 @@ ob_start(); ?>
     <h3 class="mt-3 mb-1" style="font-size:15px">Uraian barang</h3>
     <div class="table-wrap">
       <table class="tbl inv-items" id="itemsTbl">
-        <thead><tr><th style="width:36px">No</th><th>Nama barang</th><th class="r" style="width:110px">Qty</th><th class="r" style="width:170px">Harga satuan (Rp)</th><th class="r" style="width:170px">Jumlah (Rp)</th><th style="width:44px"></th></tr></thead>
+        <thead><tr><th style="width:36px">No</th><th style="width:30%">Nama barang</th><th class="r" style="width:9%">Qty</th><th class="r" style="width:18%">Harga satuan (Rp)</th><th class="r" style="width:17%">Diskon (Rp / %)</th><th class="r" style="width:19%">Jumlah (Rp)</th><th style="width:56px"></th></tr></thead>
         <tbody>
-        <?php $rows = $items ?: ($legacy ? [] : [['name' => '', 'qty' => '', 'price' => '']]); foreach ($rows as $i => $it): ?>
+        <?php $rows = $items ?: ($legacy ? [] : [['name' => '', 'qty' => '', 'price' => '', 'disc' => '']]); foreach ($rows as $i => $it): ?>
           <tr>
             <td class="ln"><?= $i + 1 ?></td>
             <td><input class="input" name="item_name[]" maxlength="160" value="<?= e($it['name']) ?>" aria-label="Nama barang" placeholder="mis. Lampu LED 50W"></td>
             <td><input class="input num r" name="item_qty[]" inputmode="decimal" value="<?= e($num($it['qty'])) ?>" aria-label="Qty"></td>
             <td><input class="input num r" name="item_price[]" inputmode="decimal" value="<?= e($num($it['price'])) ?>" aria-label="Harga satuan"></td>
+            <td><input class="input num r" name="item_disc[]" inputmode="decimal" value="<?= e(substr((string) ($it['disc'] ?? ''), -1) === '%' ? str_replace('.', ',', (string) $it['disc']) : $num($it['disc'] ?? '')) ?>" placeholder="0 atau 10%" aria-label="Diskon (rupiah atau persen)"></td>
             <td class="r num sub">-</td>
             <td><button type="button" class="icon-btn" style="background:#f6f0f1;color:#59484b" data-del-item aria-label="Hapus baris"><svg class="i i-sm"><use href="#i-x"/></svg></button></td>
           </tr>
         <?php endforeach; ?>
         </tbody>
-        <tfoot><tr><td colspan="4" class="r"><b>Total piutang</b></td><td class="r num"><b id="itemsTotal">-</b></td><td></td></tr></tfoot>
+        <tfoot><tr><td colspan="5" class="r"><b>Total piutang</b></td><td class="r num"><b id="itemsTotal">-</b></td><td></td></tr></tfoot>
       </table>
     </div>
-    <div class="mt-1" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="btn btn-ghost btn-sm" id="addItem"><svg class="i i-sm"><use href="#i-plus"/></svg>Tambah barang</button><span class="help">Jumlah = Qty × Harga satuan; Total piutang = jumlah semua barang (dihitung ulang oleh server).</span></div>
+    <div class="mt-1" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="btn btn-ghost btn-sm" id="addItem"><svg class="i i-sm"><use href="#i-plus"/></svg>Tambah barang</button><span class="help">Diskon boleh nominal rupiah (50.000) atau persen (10%); kosongkan bila tidak ada. Jumlah = Qty × Harga satuan − Diskon; Total piutang = jumlah semua barang (dihitung ulang oleh server).</span></div>
     <?= $fe('items') ?>
     <?php if ($legacy): ?>
     <div class="field mt-2" id="legacyAmount" style="max-width:320px"><label for="amount">Total piutang (Rp) — data lama tanpa rincian</label><input class="input num" id="amount" name="amount" inputmode="decimal" value="<?= e($num($v('amount'))) ?>"><span class="help">Isi rincian barang di atas untuk menghitung total otomatis.</span><?= $fe('amount') ?></div>
@@ -78,19 +79,29 @@ ob_start(); ?>
       <td><input class="input" name="item_name[]" maxlength="160" aria-label="Nama barang" placeholder="mis. Lampu LED 50W"></td>
       <td><input class="input num r" name="item_qty[]" inputmode="decimal" aria-label="Qty"></td>
       <td><input class="input num r" name="item_price[]" inputmode="decimal" aria-label="Harga satuan"></td>
+      <td><input class="input num r" name="item_disc[]" inputmode="decimal" placeholder="0 atau 10%" aria-label="Diskon (rupiah atau persen)"></td>
       <td class="r num sub">-</td>
       <td><button type="button" class="icon-btn" style="background:#f6f0f1;color:#59484b" data-del-item aria-label="Hapus baris"><svg class="i i-sm"><use href="#i-x"/></svg></button></td>
     </tr></template>
     <?php else: ?>
     <div class="form-grid">
       <?= $customerField ?>
-      <div class="field"><label for="project_name">Proyek</label><input class="input" id="project_name" name="project_name" maxlength="200" value="<?= e($v('project_name')) ?>"></div>
+      <?php $curProj = trim((string) $v('project_name')); ?>
+      <div class="field"><label for="project_name">Proyek</label>
+        <div class="field-pick"><select class="input" id="project_name" name="project_name" data-combo data-combo-create="/api/projects" data-combo-create-value="name" data-combo-placeholder="Ketik untuk mencari proyek…">
+          <option value="">— tanpa proyek —</option>
+          <?php if ($curProj !== '' && !in_array(mb_strtolower($curProj), array_map('mb_strtolower', $projects), true)): ?><option value="<?= e($curProj) ?>" selected><?= e($curProj) ?> (belum di master)</option><?php endif; ?>
+          <?php foreach ($projects as $pj): ?><option value="<?= e($pj) ?>" <?= mb_strtolower($pj) === mb_strtolower($curProj) ? 'selected' : '' ?>><?= e($pj) ?></option><?php endforeach; ?>
+        </select></div><?= $fe('project_name') ?>
+        <span class="help">Tidak ada di daftar? Ketik namanya lalu pilih “Tambah”. Dikelola di <a href="<?= e(url('/master?tab=projects')) ?>">Master Data → Proyek</a>.</span></div>
       <div class="field"><label for="invoice_no">No. invoice</label><input class="input" id="invoice_no" name="invoice_no" maxlength="80" value="<?= e($v('invoice_no')) ?>"></div>
       <div class="field full"><label for="description">Keterangan</label><input class="input" id="description" name="description" maxlength="255" value="<?= e($v('description')) ?>"></div>
       <div class="field"><label for="invoice_date">Tanggal invoice</label><input class="input" type="date" id="invoice_date" name="invoice_date" value="<?= e($v('invoice_date')) ?>"><?= $fe('invoice_date') ?></div>
+      <div class="field" ><label for="due_date">Tgl. jatuh tempo<?= $id && !$v('due_date') ? '' : ' <span class="req">*</span>' ?></label><input class="input" type="date" id="due_date" name="due_date" value="<?= e($v('due_date')) ?>"<?= $id && !$v('due_date') ? '' : ' required' ?>><?= $fe('due_date') ?>
+        <span class="help">Piutang yang belum lunas otomatis muncul di Proyeksi (penerimaan) pada tanggal ini.</span></div>
       <div class="field"><label for="amount">Nominal tagihan (Rp) <span class="req">*</span></label><input class="input num" id="amount" name="amount" inputmode="decimal" value="<?= e($v('amount')) ?>" required><?= $fe('amount') ?></div>
-      <div class="field"><label for="paid">Sudah dibayar (Rp) <span class="help">— total, termasuk penerimaan lewat Transaksi</span></label><input class="input num" id="paid" name="paid" inputmode="decimal" value="<?= e($v('paid')) ?>"><?= $fe('paid') ?></div>
-      <div class="field full"><label class="check"><input type="checkbox" name="paid_known" value="1" <?= !empty($t['paid_known']) ? 'checked' : '' ?>>Pembayaran sudah dipastikan</label>
+      <div class="field" ><label for="paid">Sudah dibayar (Rp) <span class="help">— total, termasuk penerimaan lewat Transaksi</span></label><input class="input num" id="paid" name="paid" inputmode="decimal" value="<?= e($v('paid')) ?>"><?= $fe('paid') ?></div>
+      <div class="field full" ><label class="check"><input type="checkbox" name="paid_known" value="1" <?= !empty($t['paid_known']) ? 'checked' : '' ?>>Pembayaran sudah dipastikan</label>
         <span class="help">Hilangkan centang bila nominal pembayaran belum pasti (status “Perlu konfirmasi”: tidak dihitung lunas maupun belum dibayar).</span></div>
       <div class="field full"><label for="note">Catatan</label><input class="input" id="note" name="note" maxlength="255" value="<?= e($v('note')) ?>"></div>
     </div>

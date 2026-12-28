@@ -7,6 +7,10 @@ $sortLink = static function (string $asc, string $desc) use ($sort, $link): stri
     return $link(['sort' => $next === 'date_desc' ? null : $next, 'page' => null]);
 };
 $net = bcsub($res['sum_debit'], $res['sum_credit'], 2);
+// baris total di bawah tabel hanya muncul bila daftar sedang disaring (totalnya dari SEMUA hasil saringan, bukan hanya halaman ini)
+$filtered = (bool) array_filter(array_intersect_key($f, array_flip(['q', 'account', 'status', 'dir', 'party', 'category', 'kind', 'project', 'from', 'to', 'flagged'])));
+// sudah dicetak berapa kali tiap bukti di halaman ini (untuk pilihan yang muncul saat Nomor Bukti diklik)
+$bkPrinted = can_export() ? \App\Services\BuktiPrintService::counts(array_column($rows, 'id')) : [];
 ?>
 <div class="card-head tx-pin-head" style="padding:20px 22px 0">
   <div>
@@ -30,7 +34,7 @@ $net = bcsub($res['sum_debit'], $res['sum_credit'], 2);
 <?php else: ?>
 <div class="table-wrap mt-1">
   <?php /* --fz-sel: lebar kolom centang (0 bila tak ada) — dipakai CSS "freeze" kolom kiri (Tgl, Nomor Bukti, Rekening Lawan) */ ?>
-  <table class="tbl stack tx" style="--fz-sel:<?= can_export() ? 36 : 0 ?>px">
+  <table class="tbl stack tx<?= $filtered ? ' has-total' : '' ?>" style="--fz-sel:<?= can_export() ? 36 : 0 ?>px">
     <thead>
       <tr>
         <?php if (can_export()): ?><th class="c-sel no-print"><input type="checkbox" id="txSelAll" aria-label="Pilih semua transaksi di halaman ini"></th><?php endif; ?>
@@ -63,15 +67,16 @@ $net = bcsub($res['sum_debit'], $res['sum_credit'], 2);
         $out = bccomp((string) $t['credit'], '0', 2) !== 0;
     ?>
       <tr class="<?= $void ? 'voided' : '' ?>">
-        <?php if (can_export()): ?><td class="c-sel no-print" data-label="Pilih"><?php if ($firstOfTx): ?><input type="checkbox" class="tx-sel" value="<?= (int) $t['id'] ?>"<?= trim((string) ($t['voucher_code'] ?? '')) !== '' ? ' data-vkey="' . e(mb_strtolower(trim((string) $t['voucher_code']) . '|' . ($t['account_code'] ?? ''))) . '"' : '' ?><?= $void ? ' disabled title="Transaksi dibatalkan tidak dicetak"' : '' ?> aria-label="Pilih transaksi <?= e($t['voucher_code'] ?: '#' . (int) $t['id']) ?>"><?php endif; ?></td><?php endif; ?>
+        <?php if (can_export()): ?><td class="c-sel no-print" data-label="Pilih"><?php if ($firstOfTx): ?><input type="checkbox" class="tx-sel" value="<?= (int) $t['id'] ?>"<?= $void ? ' disabled title="Transaksi dibatalkan tidak dicetak"' : '' ?> aria-label="Pilih transaksi <?= e($t['voucher_code'] ?: '#' . (int) $t['id']) ?>"><?php endif; ?></td><?php endif; ?>
         <td data-label="Tgl" class="nowrap c-tgl"><?= e(fmt_date($t['tx_date'])) ?><div class="sub" title="<?= e($t['account_name']) ?>"><?= e($t['account_code']) ?></div></td>
-        <?php /* warna Nomor Bukti menurut awalan (tampilan saja): BM / BML = hijau, BK / BKL = merah; kode tanpa awalan (nomor transfer, mis. 26/12/001) atau awalan lain tetap warna bawaan */
+        <?php /* warna Nomor Bukti menurut awalan (tampilan saja, sama dengan Cashflow MRB): BM / BML / BMB = hijau, BK / BKL / BKB = merah; kode tanpa awalan atau awalan lain tetap warna bawaan */
         $vp = strtoupper((string) strtok(trim((string) ($t['voucher_code'] ?? '')), ' '));
-        $vc = in_array($vp, ['BM', 'BML'], true) ? ' vc-in' : (in_array($vp, ['BK', 'BKL'], true) ? ' vc-out' : ''); ?>
-        <td data-label="Nomor Bukti" class="nowrap c-code"><?php if (can_export() && !$void && !empty($t['voucher_code'])): /* klik Nomor Bukti = langsung ke pratinjau/cetak bukti BK/BM transaksi ini (berdasarkan ID transaksi) */ ?><a href="#" class="code-print<?= $vc ?>" data-export="bukti" data-export-title="Bukti Bank (BK/BM)" data-export-query="ids=<?= (int) $t['id'] ?>" title="Cetak bukti <?= e($t['voucher_code']) ?>"><?= e($t['voucher_code']) ?></a><?php else: ?><span class="<?= trim($vc) ?>"><?= e($t['voucher_code'] ?? '') ?></span><?php endif; ?></td>
+        $vc = in_array($vp, ['BM', 'BML', 'BMB'], true) ? ' vc-in' : (in_array($vp, ['BK', 'BKL', 'BKB'], true) ? ' vc-out' : ''); ?>
+        <td data-label="Nomor Bukti" class="nowrap c-code"><?php if (can_export() && !$void && !empty($t['voucher_code'])): /* klik Nomor Bukti = muncul pilihan cetak + sudah dicetak berapa kali (transactions.js) */ ?><a href="#" class="code-print<?= $vc ?>" data-bukti-menu aria-haspopup="menu" aria-expanded="false" data-id="<?= (int) $t['id'] ?>" data-no="<?= e($t['voucher_code']) ?>" data-cust="<?= e((string) ($t['counterparty'] ?? '')) ?>" data-jenis="<?= $inn ? 'Masuk' : 'Keluar' ?>" data-n="<?= (int) ($bkPrinted[(int) $t['id']] ?? 0) ?>" title="Cetak bukti <?= e($t['voucher_code']) ?>"><?= e($t['voucher_code']) ?></a><?php else: ?><span class="<?= trim($vc) ?>"><?= e($t['voucher_code'] ?? '') ?></span><?php endif; ?></td>
         <td data-label="Rekening Lawan" class="c-party">
-          <?= e($t['counterparty'] ?? '') ?>
-          <?php if ($isAdmin && (!empty($t['counterparty_detail']) || !empty($t['src_detail']))): ?><div class="sub"><?= e($t['counterparty_detail'] ?: $t['src_detail']) ?></div><?php endif; ?>
+          <?= e((string) ($t['counterparty'] ?? '')) ?>
+          <?php if ($isAdmin && !empty($t['counterparty_detail'])): ?><div class="sub"><?= e(cp_label($t['counterparty_detail'])) ?></div>
+          <?php elseif ($isAdmin && !empty($t['src_detail'])): ?><div class="sub"><?= e($t['src_detail']) ?></div><?php endif; ?>
         </td>
         <td data-label="Keterangan" class="desc">
           <a href="<?= e(url('/transactions/' . (int) $t['id'])) ?>" style="color:inherit;font-weight:600"><?= e($t['description'] ?: '(tanpa keterangan)') ?></a>
@@ -89,17 +94,32 @@ $net = bcsub($res['sum_debit'], $res['sum_credit'], 2);
         <td class="nowrap no-print c-act"><a class="btn btn-ghost btn-sm" href="<?= e(url('/transactions/' . (int) $t['id'])) ?>">Detail</a></td>
       </tr>
     <?php endforeach; ?>
+    <?php if ($filtered): /* pengisi: mendorong baris total ke dasar kotak tabel saat barisnya sedikit */ ?>
+      <tr class="tx-fill" aria-hidden="true"><td colspan="<?= 11 + (can_export() ? 1 : 0) + ($showBalance ? 1 : 0) ?>"></td></tr>
+    <?php endif; ?>
     </tbody>
+    <?php if ($filtered): ?>
+    <tfoot class="m-sum tx-sum">
+      <tr>
+        <th colspan="<?= 8 + (can_export() ? 1 : 0) ?>">Total hasil filter</th>
+        <td data-label="Total Debit" class="r num c-deb pos"><?= e(money($res['sum_debit'], false)) ?></td>
+        <td data-label="Total Kredit" class="r num c-kre neg"><?= e(money($res['sum_credit'], false)) ?></td>
+        <?php if ($showBalance): ?><td class="blank c-sal"></td><?php endif; ?>
+        <td class="blank no-print c-act"></td>
+      </tr>
+    </tfoot>
+    <?php endif; ?>
   </table>
 </div>
 <div class="pager no-print">
-  <span class="muted">Halaman <?= (int) $page ?> dari <?= (int) $pages ?></span>
+  <?php $from = $res['total'] > 0 ? ($page - 1) * $perPage + 1 : 0; $to = min($res['total'], $page * $perPage); ?>
+  <span class="muted">Menampilkan <?= number_format($from, 0, ',', '.') ?>–<?= number_format($to, 0, ',', '.') ?> dari <?= number_format((int) $res['total'], 0, ',', '.') ?> baris · Halaman <?= (int) $page ?> dari <?= (int) $pages ?></span>
   <div class="pages">
-    <?php if ($page > 1): ?><a href="<?= e($link(['page' => $page - 1])) ?>">‹</a><?php endif; ?>
+    <?php if ($page > 1): ?><a href="<?= e($link(['page' => 1])) ?>" title="Halaman pertama">«</a><a href="<?= e($link(['page' => $page - 1])) ?>" title="Sebelumnya">‹</a><?php endif; ?>
     <?php for ($p = max(1, $page - 2); $p <= min($pages, $page + 2); $p++): ?>
       <?php if ($p === $page): ?><span class="pg cur"><?= $p ?></span><?php else: ?><a href="<?= e($link(['page' => $p])) ?>"><?= $p ?></a><?php endif; ?>
     <?php endfor; ?>
-    <?php if ($page < $pages): ?><a href="<?= e($link(['page' => $page + 1])) ?>">›</a><?php endif; ?>
+    <?php if ($page < $pages): ?><a href="<?= e($link(['page' => $page + 1])) ?>" title="Berikutnya">›</a><a href="<?= e($link(['page' => $pages])) ?>" title="Halaman terakhir">»</a><?php endif; ?>
   </div>
 </div>
 <?php endif; ?>
