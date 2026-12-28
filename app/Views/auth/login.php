@@ -45,7 +45,7 @@ $mark  = e(asset('images/logo-elk-mark.png'));
       </svg>
     </div>
     <h2>Selamat datang</h2>
-    <p>Pantau arus kas, rekening, limit pinjaman, dan piutang proyek ELK dalam satu tempat.</p>
+    <p>Pantau arus kas, rekening, limit pinjaman, dan piutang usaha ELK dalam satu tempat.</p>
   </div>
 
   <div class="login-right">

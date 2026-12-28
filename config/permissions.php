@@ -36,11 +36,11 @@ return [
         'debt_lain' => ['label' => 'Hutang Lain-lain', 'actions' => [
             'view' => ['viewer', 'accounting'], 'create' => [], 'edit' => [], 'delete' => [],
         ]],
-        // "Piutang usaha" = tab Piutang Proyek
-        'invoice_proyek' => ['label' => 'Piutang Usaha (Piutang Proyek)', 'actions' => [
+        // "Piutang usaha" = tab Piutang Usaha (invoice_proyek)
+        'invoice_proyek' => ['label' => 'Piutang Usaha', 'actions' => [
             'view' => ['viewer', 'accounting'], 'create' => ['accounting'], 'edit' => ['accounting'], 'delete' => [],
         ]],
-        'invoice_lampu' => ['label' => 'Piutang Lampu', 'actions' => [
+        'invoice_lampu' => ['label' => 'Piutang Modal MRB', 'actions' => [
             'view' => ['viewer', 'accounting'], 'create' => ['accounting'], 'edit' => ['accounting'], 'delete' => [],
         ]],
     ],

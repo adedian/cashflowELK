@@ -24,7 +24,7 @@ use App\Services\Version;
  */
 final class InvoiceController extends Controller
 {
-    private const KINDS = ['proyek' => 'Piutang Proyek', 'lampu' => 'Piutang Lampu'];
+    private const KINDS = ['proyek' => 'Piutang Usaha', 'lampu' => 'Piutang Modal MRB'];
 
     private function isAdmin(): bool
     {
@@ -127,14 +127,14 @@ final class InvoiceController extends Controller
             return Response::html(\App\Core\View::partial('invoices/_list', $data));
         }
         $actions = export_button('piutang', ['kind' => $kind, 'q' => $q, 'status' => $status], 'btn btn-light') . export_button('kartu_piutang', ['kind' => $kind, 'q' => $q, 'status' => $status], 'btn btn-light', 'Cetak Kartu')
-            . ($this->canKind($kind, 'create') ? '<a class="btn btn-orange" href="' . e(url('/invoices/new?kind=' . $kind)) . '"><svg class="i i-sm"><use href="#i-plus"/></svg>Tambah ' . ($kind === 'lampu' ? 'piutang lampu' : 'invoice') . '</a>' : '');
+            . ($this->canKind($kind, 'create') ? '<a class="btn btn-orange" href="' . e(url('/invoices/new?kind=' . $kind)) . '"><svg class="i i-sm"><use href="#i-plus"/></svg>Tambah ' . ($kind === 'lampu' ? 'piutang modal MRB' : 'invoice') . '</a>' : '');
         $tabs = [];
         foreach (self::KINDS as $k => $label) {
             if ($this->canKind($k, 'view')) {
                 $tabs[] = ['href' => url('/invoices?kind=' . $k), 'label' => $label, 'active' => $k === $kind];
             }
         }
-        Page::set(['title' => 'Piutang', 'subtitle' => $kind === 'lampu' ? 'Rekap piutang penjualan lampu (tidak memengaruhi saldo kas)' : 'Register invoice & pembayaran proyek (tidak memengaruhi saldo kas)', 'actions' => $actions, 'tabs' => $tabs,
+        Page::set(['title' => 'Piutang', 'subtitle' => $kind === 'lampu' ? 'Rekap piutang modal MRB (tidak memengaruhi saldo kas)' : 'Register invoice & pembayaran proyek (tidak memengaruhi saldo kas)', 'actions' => $actions, 'tabs' => $tabs,
             'scripts' => $kind === 'proyek' ? ['ym-filter.js', 'invoices.js', 'tutup.js'] : ['ym-filter.js', 'invoices.js'],
             'bodyClass' => 'm-fit']);
         return $this->view('invoices/index', $data);
@@ -162,7 +162,7 @@ final class InvoiceController extends Controller
             [(int) $r['id']]
         );
         $actions = '<a class="btn btn-light" href="' . e(url('/invoices?kind=' . $r['kind'])) . '">Kembali</a>'
-            . ($this->canKind((string) $r['kind'], 'create') ? '<a class="btn btn-orange" href="' . e(url('/invoices/new?kind=' . $r['kind'])) . '"><svg class="i i-sm"><use href="#i-plus"/></svg> Tambah ' . ($r['kind'] === 'lampu' ? 'piutang lampu' : 'invoice') . '</a>' : '');
+            . ($this->canKind((string) $r['kind'], 'create') ? '<a class="btn btn-orange" href="' . e(url('/invoices/new?kind=' . $r['kind'])) . '"><svg class="i i-sm"><use href="#i-plus"/></svg> Tambah ' . ($r['kind'] === 'lampu' ? 'piutang modal MRB' : 'invoice') . '</a>' : '');
         Page::set(['title' => 'Detail piutang', 'subtitle' => $r['customer'], 'actions' => $actions, 'tabs' => [['href' => url('/invoices?kind=' . $r['kind']), 'label' => '‹ ' . self::KINDS[$r['kind']], 'active' => false]]]);
         return $this->view('invoices/show', ['r' => $r, 'link' => $link, 'fc' => $fc, 'cand' => $cand, 'pays' => $pays, 'proof' => $r['kind'] === 'proyek' ? (TxLinkService::bankProofs([$r])[(int) $r['id']] ?? null) : null, 'isAdmin' => $canEdit, 'canDelete' => $this->canKind((string) $r['kind'], 'delete'), 'canPay' => $this->can('transactions.create'), 'today' => ReminderService::today()]);
     }
@@ -170,7 +170,7 @@ final class InvoiceController extends Controller
     private function form(array $t, array $errors, ?int $id, string $kind, int $status = 200): Response
     {
         $lampu = $kind === 'lampu';
-        Page::set(['title' => $id ? 'Ubah piutang' : 'Tambah ' . ($lampu ? 'piutang lampu' : 'invoice'),
+        Page::set(['title' => $id ? 'Ubah piutang' : 'Tambah ' . ($lampu ? 'piutang modal MRB' : 'invoice'),
             'subtitle' => $lampu ? 'Total piutang = Σ Qty × Harga satuan; Tgl. jatuh tempo = Tgl. nota + jumlah hari' : 'Sisa dihitung otomatis: nominal − dibayar',
             'scripts' => $lampu ? ['invoice-form.js'] : ['invoices.js']]);
         $r = $this->view('invoices/form', ['t' => $t, 'errors' => $errors, 'id' => $id, 'kind' => $kind,
@@ -470,7 +470,7 @@ final class InvoiceController extends Controller
         if ($e) { return $this->form($this->req->post, $e, null, $kind, 422); }
         $newId = (int) Db::tx(function () use ($d) {
             $id = Db::insert('invoices', $d + ['created_by' => $this->user()['id']]);
-            Audit::log('invoice_create', 'invoice', (string) $id, 'Tambah ' . ($d['kind'] === 'lampu' ? 'piutang lampu ' : 'invoice ') . ($d['invoice_no'] ?? '') . ' ' . $d['customer'], null, $d);
+            Audit::log('invoice_create', 'invoice', (string) $id, 'Tambah ' . ($d['kind'] === 'lampu' ? 'piutang modal MRB ' : 'invoice ') . ($d['invoice_no'] ?? '') . ' ' . $d['customer'], null, $d);
             Version::bump('invoices');
             return $id;
         });
@@ -515,7 +515,7 @@ final class InvoiceController extends Controller
         }
         $to = '/invoices?' . http_build_query($back);
         if ($old['kind'] !== 'proyek') {
-            $this->flash('warn', 'Proforma Invoice dan Faktur Pajak hanya dicatat pada Piutang Proyek.');
+            $this->flash('warn', 'Proforma Invoice dan Faktur Pajak hanya dicatat pada Piutang Usaha.');
             return $this->redirect($to);
         }
         $d = [];

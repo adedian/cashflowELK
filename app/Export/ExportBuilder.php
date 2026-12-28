@@ -539,10 +539,10 @@ final class ExportBuilder
             return;
         }
         $lain = $kind === 'lain';
-        $s = $doc->add(new Sheet($lain ? 'Piutang Lain-lain' : 'Piutang Proyek'));
+        $s = $doc->add(new Sheet($lain ? 'Piutang Lain-lain' : 'Piutang Usaha'));
         $s->paper = 'legal';
         $s->widths([4.71, 27.43, 52.29, 14, 27.43, 19.57, 19.71, 18.14, 35, 16]);
-        $s->set(1, 1, ($lain ? 'REKAP PIUTANG LAIN-LAIN ' : 'REKAP PIUTANG PROYEK ') . strtoupper($doc->company), ['size' => 14, 'bold' => true, 'h' => 'center'])->merge(1, 1, 1, 10)->height(1, 23.25);
+        $s->set(1, 1, ($lain ? 'REKAP PIUTANG LAIN-LAIN ' : 'REKAP PIUTANG USAHA ') . strtoupper($doc->company), ['size' => 14, 'bold' => true, 'h' => 'center'])->merge(1, 1, 1, 10)->height(1, 23.25);
         $note = ['Per ' . self::longDate(date('Y-m-d'))];
         if ($q !== '') { $note[] = 'pencarian "' . $q . '"'; }
         if ($status !== '') { $note[] = $status === 'open' ? 'masih ada sisa' : 'lunas'; }
@@ -668,7 +668,7 @@ final class ExportBuilder
         $s = $doc->add(new Sheet('Kartu Piutang'));
         $s->paper = 'legal';
         $s->widths([30, 21, 12, 27, 19, 12, 12, 19, 19, 26, 24]);
-        $s->set(1, 1, 'KARTU PIUTANG ' . ($kind === 'lampu' ? 'PENJUALAN LAMPU ' : ($kind === 'lain' ? 'LAIN-LAIN ' : 'PROYEK ')) . strtoupper($doc->company), ['size' => 14, 'bold' => true, 'h' => 'center'])->merge(1, 1, 1, 11)->height(1, 23.25);
+        $s->set(1, 1, 'KARTU PIUTANG ' . ($kind === 'lampu' ? 'MODAL MRB ' : ($kind === 'lain' ? 'LAIN-LAIN ' : 'USAHA ')) . strtoupper($doc->company), ['size' => 14, 'bold' => true, 'h' => 'center'])->merge(1, 1, 1, 11)->height(1, 23.25);
         $note = ['Per ' . self::longDate(date('Y-m-d'))];
         if ($q !== '') { $note[] = 'pencarian "' . $q . '"'; }
         if ($status !== '') { $note[] = ['open' => 'masih ada sisa', 'paid' => 'lunas', 'unknown' => 'perlu konfirmasi', 'late' => 'lewat jatuh tempo'][$status] ?? ''; }
@@ -803,10 +803,10 @@ final class ExportBuilder
      */
     private static function lampuSheet(Document $doc, array $rows, string $q, string $status): void
     {
-        $s = $doc->add(new Sheet('Piutang Lampu'));
+        $s = $doc->add(new Sheet('Piutang Modal MRB'));
         $s->paper = 'legal';
         $s->widths([4.71, 11, 15, 32, 26, 7, 14, 16, 12, 11, 11, 11, 16, 16, 15, 28]);
-        $s->set(1, 1, 'REKAP PIUTANG PENJUALAN LAMPU ' . strtoupper($doc->company), ['size' => 14, 'bold' => true, 'h' => 'center'])->merge(1, 1, 1, 16)->height(1, 23.25);
+        $s->set(1, 1, 'REKAP PIUTANG MODAL MRB ' . strtoupper($doc->company), ['size' => 14, 'bold' => true, 'h' => 'center'])->merge(1, 1, 1, 16)->height(1, 23.25);
         $note = ['Per ' . self::longDate(date('Y-m-d'))];
         if ($q !== '') { $note[] = 'pencarian "' . $q . '"'; }
         if ($status !== '') { $note[] = ['open' => 'masih ada sisa', 'paid' => 'lunas', 'unknown' => 'perlu konfirmasi', 'late' => 'lewat jatuh tempo'][$status] ?? ''; }

@@ -622,8 +622,8 @@
         var row = root.closest('.line-row'), a = row ? num(row.querySelector('.line-amt').value) : null;
         var out = qDir === 'out';
         $('qrTitle').textContent = out ? 'Tambah Hutang baru' : 'Tambah Piutang baru';
-        $('qrKind').textContent = out ? 'Mutasi Keluar → dicatat sebagai Hutang (jenis Usaha). Pembayarannya dicatat lewat transaksi ini.' : 'Mutasi Masuk → dicatat sebagai Piutang Proyek. Penerimaannya dicatat lewat transaksi ini.';
-        $('qrKindName').textContent = out ? 'Hutang' : 'Piutang Proyek'; $('qrMenu').textContent = out ? 'Hutang' : 'Piutang';
+        $('qrKind').textContent = out ? 'Mutasi Keluar → dicatat sebagai Hutang (jenis Usaha). Pembayarannya dicatat lewat transaksi ini.' : 'Mutasi Masuk → dicatat sebagai Piutang Usaha. Penerimaannya dicatat lewat transaksi ini.';
+        $('qrKindName').textContent = out ? 'Hutang' : 'Piutang Usaha'; $('qrMenu').textContent = out ? 'Hutang' : 'Piutang';
         $('qrPartyLbl').textContent = out ? 'Supplier' : 'Customer';
         $('qrDueReq').hidden = out;
         var names = []; try { names = JSON.parse(qParty.getAttribute(out ? 'data-suppliers' : 'data-parties') || '[]'); } catch (x) { names = []; }
