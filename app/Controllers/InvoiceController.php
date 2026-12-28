@@ -24,7 +24,6 @@ use App\Services\Version;
  */
 final class InvoiceController extends Controller
 {
-    private const PER_PAGE = 50;
     private const KINDS = ['proyek' => 'Piutang Proyek', 'lampu' => 'Piutang Lampu'];
 
     private function isAdmin(): bool
@@ -105,8 +104,7 @@ final class InvoiceController extends Controller
         $tutup = $kind === 'proyek' && is_admin() ? Filters::tutupMonths(Filters::TUTUP_PIUTANG_COOKIE) : null;
         [$where, $p] = $this->where($kind, $q, $status, $today, $tutup);
         $total = (int) Db::val('SELECT COUNT(*) FROM invoices' . $where, $p);
-        $byMonth = $kind === 'proyek';   // Piutang Proyek: dikelompokkan per bulan di view, semua baris yang cocok (tanpa halaman)
-        $perPage = $byMonth ? 5000 : self::PER_PAGE;
+        $perPage = 5000;   // dikelompokkan per bulan di view: semua baris yang cocok (tanpa halaman)
         $pages = max(1, (int) ceil($total / $perPage));
         $page = min(max(1, $this->req->int('page', 1)), $pages);
         $rows = Db::all('SELECT * FROM invoices' . $where . ' ORDER BY (invoice_date IS NULL), invoice_date DESC, id DESC LIMIT ' . $perPage . ' OFFSET ' . (($page - 1) * $perPage), $p);
@@ -137,8 +135,8 @@ final class InvoiceController extends Controller
             }
         }
         Page::set(['title' => 'Piutang', 'subtitle' => $kind === 'lampu' ? 'Rekap piutang penjualan lampu (tidak memengaruhi saldo kas)' : 'Register invoice & pembayaran proyek (tidak memengaruhi saldo kas)', 'actions' => $actions, 'tabs' => $tabs,
-            'scripts' => $kind === 'proyek' ? ['ym-filter.js', 'invoices.js', 'tutup.js'] : ['invoices.js'],
-            'bodyClass' => $kind === 'proyek' ? 'm-fit' : 'inv-fit']);
+            'scripts' => $kind === 'proyek' ? ['ym-filter.js', 'invoices.js', 'tutup.js'] : ['ym-filter.js', 'invoices.js'],
+            'bodyClass' => 'm-fit']);
         return $this->view('invoices/index', $data);
     }
 

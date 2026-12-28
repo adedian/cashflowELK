@@ -2,7 +2,6 @@
 $lampu = $kind === 'lampu';
 $docs = $kind === 'proyek';   // kolom Proforma Invoice, Faktur Pajak, dan tombol Ubah
 $docCell = static fn(?string $no, ?string $date): string => '<div>' . ($no !== null && $no !== '' ? '<b>' . e($no) . '</b>' : '<span class="muted">-</span>') . ($date ? '<div class="sub">' . e(fmt_date($date)) . '</div>' : '') . '</div>';
-$pageLink = static fn(int $p) => url('/invoices') . '?' . qs_merge(['kind' => $kind, 'q' => $q, 'status' => $status, 'page' => $p > 1 ? $p : null]);
 $stPill = static function (array $r) use ($today): string {
     if ((int) $r['paid_known'] === 0) {
         return '<span class="pill pill-yellow" title="Pembayaran di Excel tidak terbaca (#REF!). Buka detail lalu isi pembayaran yang benar.">Perlu konfirmasi</span>';
@@ -62,13 +61,14 @@ $row = static function (array $r) use ($lampu, $docs, $docCell, $stPill, $links,
         </tr>
 <?php };
 ?>
-<?php if ($kind === 'proyek'):
-    // Piutang Proyek: per bulan tanggal invoice, dengan pemilih Bulan (seperti Piutang Usaha Cashflow MRB)
-    $groups = group_by_month($rows, 'invoice_date'); ?>
+<?php
+// Piutang Proyek & Lampu: per bulan tanggal invoice, dengan pemilih Bulan (selalu tampil, juga saat data masih kosong)
+$groups = group_by_month($rows, 'invoice_date');
+$unit = $lampu ? 'surat jalan' : 'invoice';
+?>
+  <?= \App\Core\View::partial('partials/ym_filter', ['groups' => $groups, 'always' => true]) ?>
   <?php if (!$rows): ?>
     <div class="card card-flush"><div class="empty"><svg class="i"><use href="#i-file"/></svg><p>Belum ada data yang cocok.</p></div></div>
-  <?php else: ?>
-    <?= \App\Core\View::partial('partials/ym_filter', ['groups' => $groups]) ?>
   <?php endif; ?>
   <div class="m-scroll"><?php /* area gulir: judul bulan + judul kolom menempel di atasnya (layar lebar), hanya baris yang bergulir */ ?>
   <?php if ($rows): foreach ($groups as $ym => $grp):
@@ -84,10 +84,10 @@ $row = static function (array $r) use ($lampu, $docs, $docCell, $stPill, $links,
           }
       }
   ?>
-    <section class="card card-flush m-sec" id="m-<?= e($ym ?: 'none') ?>" data-st-n="<?= count($grp) ?>" data-st-a="<?= e($sA) ?>" data-st-p="<?= e($sP) ?>" data-st-o="<?= e($sO) ?>" data-st-late_n="<?= (int) $lateN ?>" data-st-late_a="<?= e($lateA) ?>" data-st-un="<?= (int) $unN ?>" data-st-ua="<?= e($unA) ?>">
-      <div class="card-head"><h2><?= e(month_label((string) $ym)) ?></h2><span class="muted m-meta">tanggal invoice · <?= count($grp) ?> invoice</span></div>
+    <section class="card card-flush m-sec<?= $lampu ? ' m-sec-lampu' : '' ?>" id="m-<?= e($ym ?: 'none') ?>" data-st-n="<?= count($grp) ?>" data-st-a="<?= e($sA) ?>" data-st-p="<?= e($sP) ?>" data-st-o="<?= e($sO) ?>" data-st-late_n="<?= (int) $lateN ?>" data-st-late_a="<?= e($lateA) ?>" data-st-un="<?= (int) $unN ?>" data-st-ua="<?= e($unA) ?>">
+      <div class="card-head"><h2><?= e(month_label((string) $ym)) ?></h2><span class="muted m-meta">tanggal <?= $unit ?> · <?= count($grp) ?> <?= $unit ?></span></div>
       <div class="table-wrap">
-        <table class="tbl stack inv inv-docs m-tbl">
+        <table class="tbl stack inv <?= $docs ? 'inv-docs' : 'inv-lampu' ?> m-tbl">
           <thead><tr>
         <th class="c-date">Tanggal</th><th class="c-sj"><?= $lampu ? 'No. surat jalan' : 'No. invoice' ?></th><?php if ($docs): ?><th class="c-doc">Proforma invoice</th><th class="c-tax">Faktur pajak</th><?php endif; ?><th class="c-cust"><?= $lampu || $kind === 'lain' ? 'Customer' : 'Customer / proyek' ?></th>
         <?php if ($lampu): ?><th class="c-items">Uraian barang</th><?php endif; ?>
@@ -99,12 +99,12 @@ $row = static function (array $r) use ($lampu, $docs, $docCell, $stPill, $links,
           <?php foreach ($grp as $r) { $row($r); } ?>
           </tbody>
           <tfoot class="m-sum"><tr>
-            <th scope="row" colspan="5">Total <?= e(month_label((string) $ym)) ?> · <?= count($grp) ?> invoice<?php if ($lateN): ?><div class="sub neg">lewat jatuh tempo <?= (int) $lateN ?> · <?= e(money($lateA)) ?></div><?php endif; ?></th>
+            <th scope="row" colspan="<?= $docs ? 5 : 4 ?>">Total <?= e(month_label((string) $ym)) ?> · <?= count($grp) ?> <?= $unit ?><?php if ($lateN): ?><div class="sub neg">lewat jatuh tempo <?= (int) $lateN ?> · <?= e(money($lateA)) ?></div><?php endif; ?></th>
             <td data-label="Tagihan" class="r num"><?= e(money($sA, false)) ?></td>
             <td class="blank c-due"></td>
             <td data-label="Dibayar" class="r num c-paid"><?= e(money($sP, false)) ?></td>
             <td data-label="Sisa" class="r num <?= bccomp($sO, '0', 2) > 0 ? 'neg' : '' ?>"><?= e(money($sO, false)) ?></td>
-            <td class="blank"></td><td class="blank c-link"></td><?php if ($isAdmin): ?><td class="blank c-act no-print"></td><?php endif; ?>
+            <td class="blank"></td><td class="blank c-link"></td><?php if ($docs && $isAdmin): ?><td class="blank c-act no-print"></td><?php endif; ?>
           </tr></tfoot>
         </table>
       </div>
@@ -112,38 +112,3 @@ $row = static function (array $r) use ($lampu, $docs, $docCell, $stPill, $links,
   <?php endforeach; endif; ?>
   <p class="help">Sisa = tagihan − dibayar (dihitung server). <?php if ($lampu): ?>Data berasal dari sheet “Piutang Lampu”: bila kolom pembayarannya berisi galat <code>#REF!</code> di Excel, baris ditandai <b>Perlu konfirmasi</b> dan tidak dihitung lunas maupun belum dibayar sampai Super Admin mengisinya. Kode bukti (mis. BM 11/02) dicocokkan ke transaksi Mutasi Masuk bila tanggal & nominalnya sama.<?php else: ?>Data awal berasal dari rekap invoice di Excel; kolom “kurang” Excel tidak dipakai karena dapat memuat selisih pembulatan.<?php endif; ?> Klik baris untuk melihat detail dan keterhubungan dengan Proyeksi/Transaksi.</p>
   </div>
-<?php else: ?>
-<div class="card card-flush">
-<?php if (!$rows): ?>
-  <div class="empty"><svg class="i"><use href="#i-file"/></svg><p>Belum ada data yang cocok.</p></div>
-<?php else: ?>
-  <div class="table-wrap">
-    <table class="tbl stack inv <?= $lampu ? 'inv-lampu' : '' ?>">
-      <thead><tr>
-        <th class="c-date">Tanggal</th><th class="c-sj"><?= $lampu ? 'No. surat jalan' : 'No. invoice' ?></th><?php if ($docs): ?><th class="c-doc">Proforma invoice</th><th class="c-tax">Faktur pajak</th><?php endif; ?><th class="c-cust"><?= $lampu || $kind === 'lain' ? 'Customer' : 'Customer / proyek' ?></th>
-        <?php if ($lampu): ?><th class="c-items">Uraian barang</th><?php endif; ?>
-        <th class="r c-money"><?= $lampu ? 'Total piutang' : 'Tagihan' ?></th>
-        <th class="c-due">Jatuh tempo</th>
-        <th class="r c-money c-paid">Dibayar</th><th class="r c-money">Sisa</th><th class="c-st">Status</th><th class="c-link">Terhubung</th><?php if ($docs && $isAdmin): ?><th class="c-act no-print"></th><?php endif; ?>
-      </tr></thead>
-      <tbody>
-      <?php foreach ($rows as $r) { $row($r); } ?>
-      </tbody>
-    </table>
-  </div>
-  <?php if ($pages > 1): ?>
-  <div class="pager no-print">
-    <span class="muted">Halaman <?= (int) $page ?> dari <?= (int) $pages ?></span>
-    <div class="pages">
-      <?php if ($page > 1): ?><a href="<?= e($pageLink($page - 1)) ?>">‹</a><?php endif; ?>
-      <?php for ($p = max(1, $page - 2); $p <= min($pages, $page + 2); $p++): ?>
-        <?php if ($p === $page): ?><span class="pg cur"><?= $p ?></span><?php else: ?><a href="<?= e($pageLink($p)) ?>"><?= $p ?></a><?php endif; ?>
-      <?php endfor; ?>
-      <?php if ($page < $pages): ?><a href="<?= e($pageLink($page + 1)) ?>">›</a><?php endif; ?>
-    </div>
-  </div>
-  <?php endif; ?>
-<?php endif; ?>
-</div>
-<p class="help">Sisa = tagihan − dibayar (dihitung server). <?php if ($lampu): ?>Data berasal dari sheet “Piutang Lampu”: bila kolom pembayarannya berisi galat <code>#REF!</code> di Excel, baris ditandai <b>Perlu konfirmasi</b> dan tidak dihitung lunas maupun belum dibayar sampai Super Admin mengisinya. Kode bukti (mis. BM 11/02) dicocokkan ke transaksi Mutasi Masuk bila tanggal & nominalnya sama.<?php else: ?>Data awal berasal dari rekap invoice di Excel; kolom “kurang” Excel tidak dipakai karena dapat memuat selisih pembulatan.<?php endif; ?> Klik baris untuk melihat detail dan keterhubungan dengan Proyeksi/Transaksi.</p>
-<?php endif; ?>

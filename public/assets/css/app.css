@@ -1344,6 +1344,9 @@ table.tbl.tx, .tbl.tx th, .tbl.tx td, .tbl.tx td .sub, .tbl.tx td .pill, .tbl.tx
   .tbl.inv.m-tbl th.c-st { width: 108px; }
   .tbl.inv.m-tbl th.c-link { width: 108px; }
   .tbl.inv.m-tbl th.c-act { width: 64px; }
+  /* Piutang Lampu: tanpa kolom Proforma/Faktur Pajak, jadi tabel tidak perlu selebar Piutang Proyek */
+  .tbl.inv.m-tbl.inv-lampu { min-width: 1180px; }
+  .tbl.inv.m-tbl.inv-lampu th.c-items { width: 250px; }
   .tbl.inv.m-tbl td, .tbl.inv.m-tbl th { overflow-wrap: anywhere; }
   .tbl.inv.m-tbl .c-doc, .tbl.inv.m-tbl .desc { min-width: 0; max-width: none; }
   .tbl.inv.m-tbl .c-link { white-space: normal; max-width: none; }
@@ -1368,6 +1371,7 @@ table.tbl.tx, .tbl.tx th, .tbl.tx td, .tbl.tx td .sub, .tbl.tx td .pill, .tbl.tx
   body.m-fit .main > .watermark { flex: none; margin-top: 0; padding: 0 16px 6px; }
   /* sticky hanya bekerja bila leluhurnya bukan kotak gulir */
   body.m-fit .m-sec.card-flush { overflow: clip; min-width: 1440px; }
+  body.m-fit .m-sec.card-flush.m-sec-lampu { min-width: 1180px; }
   body.m-fit .m-sec .table-wrap { overflow: visible; margin-top: 0; }
   body.m-fit .m-sec .card-head { position: sticky; top: 0; left: 0; z-index: 8; width: calc(100cqw - 12px); height: 46px; box-sizing: border-box; margin: 0; padding: 0 18px; flex-wrap: nowrap; background: #fff; border-bottom: 1px solid var(--line); }
   body.m-fit .tbl.m-tbl { border-collapse: separate; border-spacing: 0; }
