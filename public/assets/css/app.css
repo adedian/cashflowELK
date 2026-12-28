@@ -1464,5 +1464,7 @@ table.tbl.tx, .tbl.tx th, .tbl.tx td, .tbl.tx td .sub, .tbl.tx td .pill, .tbl.tx
   body.tx-fit .tbl.tx.has-total { height: 100%; }
   body.tx-fit .tbl.tx tr.tx-fill { display: table-row; height: 100%; }
   body.tx-fit .tbl.tx tr.tx-fill td { padding: 0; border: 0; background: #fff; }
-  body.tx-fit .tbl.tx tfoot.tx-sum th, body.tx-fit .tbl.tx tfoot.tx-sum td { position: sticky; bottom: 0; z-index: 3; }
+  /* seluruh tfoot yang menempel: dua baris (total + selisih) tidak saling menimpa */
+  body.tx-fit .tbl.tx tfoot.tx-sum { position: sticky; bottom: 0; z-index: 3; }
 }
+@media (max-width: 767px) { table.tbl.stack.tx tfoot.tx-sum tr.tx-net th { display: none; } }

@@ -107,6 +107,12 @@ $bkPrinted = can_export() ? \App\Services\BuktiPrintService::counts(array_column
         <?php if ($showBalance): ?><td class="blank c-sal"></td><?php endif; ?>
         <td class="blank no-print c-act"></td>
       </tr>
+      <tr class="tx-net">
+        <th colspan="<?= 8 + (can_export() ? 1 : 0) ?>">Selisih (Debit − Kredit)</th>
+        <td data-label="Selisih (Debit − Kredit)" colspan="2" class="r num <?= bccomp($net, '0', 2) < 0 ? 'neg' : 'pos' ?>"><?= e(money($net, false)) ?></td>
+        <?php if ($showBalance): ?><td class="blank c-sal"></td><?php endif; ?>
+        <td class="blank no-print c-act"></td>
+      </tr>
     </tfoot>
     <?php endif; ?>
   </table>
